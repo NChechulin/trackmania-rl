@@ -3,6 +3,8 @@ from tminterface.client import Client, run_client
 import numpy as np
 import sys
 
+from utils import RandomActionGenerator
+
 SAMPLING_INTERVAL_MS = 25
 POS_EPS = 1e-6
 
@@ -20,6 +22,7 @@ class MainClient(Client):
         self.last_position = None
         self.cum_distance = 0.0
         self.last_step = 0
+        self.action_generator = RandomActionGenerator(alpha=0.995, steer_bias=0.00, acceleration_bias=0.2)
 
     def on_registered(self, iface: TMInterface) -> None:
         print(f"Registered to {iface.server_name}")
@@ -41,6 +44,11 @@ cum_dist={self.cum_distance}
 velocity={state.velocity}
               """
         )
+
+        random_action = self.action_generator.generate()
+        print(f"Random action: {random_action}")
+        iface.set_input_state(**random_action.to_tm_input())
+        print(f"TM input: {iface.get_input_state()}")
 
 
 def main():
