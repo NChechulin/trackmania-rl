@@ -2,24 +2,26 @@ from pathlib import Path
 
 from tminterface.interface import TMInterface
 from clients.base import BaseClient
-import pandas as pd
 
-from state import InputState
+from state import ActionSequence
 
 
 GAME_TICK = 10
 
 
 class ReplayClient(BaseClient):
-    replay: dict[str, list[dict[int, float]]]
+    action_sequence: ActionSequence
     start_time: int = 0
 
     def __init__(self, recording_path: Path, simulation_speed: float = 1.0) -> None:
         super().__init__(simulation_speed=simulation_speed)
-        df = pd.read_csv(
-            r"C:\Users\chech\Documents\thesis\code\temp_experiments\example_input.csv"
-        ).set_index("time", drop=True)
-        self.replay = df.to_dict()
+        # Try pickle first, fall back to CSV if pickle doesn't exist
+        if recording_path.suffix == ".pkl" or recording_path.with_suffix(".pkl").exists():
+            self.action_sequence = ActionSequence.from_pickle(
+                recording_path.with_suffix(".pkl") if recording_path.suffix != ".pkl" else recording_path
+            )
+        else:
+            self.action_sequence = ActionSequence.from_csv(recording_path)
         self.start_time = 0
     
     def on_registered(self, iface: TMInterface) -> None:
@@ -38,10 +40,10 @@ class ReplayClient(BaseClient):
         if key < 0:
             return
 
-        replay_action = InputState(
-            steer=self.replay["steer"][key],
-            gas=self.replay["gas"][key],
-        )
+        if key not in self.action_sequence.actions:
+            return
+
+        replay_action = self.action_sequence.actions[key]
         iface.set_input_state(
             **replay_action.to_binary_tm_input(), sim_clear_buffer=True
         )
