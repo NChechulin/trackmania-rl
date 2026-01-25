@@ -127,9 +127,6 @@ def _mutate_single_sequence(
     
     # Mutate the selected actions
     for time in times_to_mutate:
-        original_action = mutated.actions[time]
-        
-        # Mutate gas: randomly select from allowed values
         new_gas = random.choice(GAS_VALUES)
         
         # Mutate steer: randomly select from allowed values
