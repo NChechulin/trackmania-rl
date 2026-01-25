@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import pickle
 import pandas as pd
@@ -69,12 +69,22 @@ class ReducedGameState:
 
 @dataclass
 class ActionSequence:
-    actions: dict[int, InputState]
-    game_states: dict[int, ReducedGameState]
+    actions: dict[int, InputState] = field(default_factory=dict)
+    game_states: dict[int, ReducedGameState] = field(default_factory=dict)
 
     def append(self, time: int, action: InputState, game_state: ReducedGameState | None = None):
         self.actions[time] = action
         self.game_states[time] = game_state
+
+    def erase_states(self):
+        self.game_states = dict()
+
+    def strip(self, time: int):
+        """Remove all inputs and states after the given time (exclusive)."""
+        # Remove actions with time > given time
+        self.actions = {t: action for t, action in self.actions.items() if t <= time}
+        # Remove game states with time > given time
+        self.game_states = {t: state for t, state in self.game_states.items() if t <= time}
 
     def to_dataframe(self) -> pd.DataFrame:
         """Convert ActionSequence to DataFrame with time as index."""
