@@ -51,7 +51,7 @@ class ReplayClient(BaseClient):
 
         if self.start_time == 0 or time == 0:
             self.start_time = time
-            print(f"Simulation started! Time: ", time)
+            print("Simulation started! Time: ", time)
 
         key = time - self.start_time + GAME_TICK
         if key < 0:

@@ -1,20 +1,14 @@
 from copy import deepcopy
 from dataclasses import field
 from pathlib import Path
-from time import sleep
 
 from tminterface.interface import TMInterface
 from clients.base import BaseClient
 
 from mutator import mutate_action_sequence
-from state import ActionSequence, InputState, ReducedGameState
-import numpy as np
+from state import ActionSequence, ReducedGameState
 
 GAME_TICK = 10
-
-
-def distance(a, b) -> float:
-    return np.linalg.norm(np.array(a), np.array(b))
 
 
 class GeneticClient(BaseClient):
