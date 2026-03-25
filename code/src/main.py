@@ -1,7 +1,9 @@
 from tminterface.client import run_client
+from pathlib import Path
 import sys
 
 from clients.feature import FeatureExtractionClient
+from clients.record import RecordClient
 
 
 def main():
@@ -11,14 +13,18 @@ def main():
     # recording_path = Path(
     #             r"C:\Users\chech\Documents\thesis\code\temp_experiments\user_input.pkl"
     #         )
+    centerline_path = Path(
+                r"C:\Users\chech\Documents\thesis\code\training-data\b1-centerline.pkl"
+            )
     # action_sequence = ActionSequence.from_pickle(recording_path)
     # replay = GeneticClient(action_sequence=action_sequence, recording_path=None, simulation_speed=2.0)
-    feat = FeatureExtractionClient()
+    feat = FeatureExtractionClient(centerline_path=centerline_path)
     # record = RecordClient(
-    #     output_path=Path(r"C:\Users\chech\Documents\thesis\code\temp_experiments\user_input.pkl"),
+    #     output_path=Path(
+    #         r"C:\Users\chech\Documents\thesis\code\training-data\b1-user_input.pkl"
+    #     ),
     #     simulation_speed=1.0,
     # )
-
 
     run_client(
         feat,

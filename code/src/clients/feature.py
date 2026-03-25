@@ -4,6 +4,10 @@ from tminterface.interface import TMInterface
 from tminterface.structs import SimStateData
 from clients.base import BaseClient
 from feature import FeatureVector
+from pathlib import Path
+import numpy as np
+import pandas as pd
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -14,11 +18,14 @@ def distance(a, b) -> float:
 
 class FeatureExtractionClient(BaseClient):
     prev_state: SimStateData | None
+    track_centerline: pd.DataFrame
 
-    def __init__(self, simulation_speed: float = 1.0):
+    def __init__(self, centerline_path: Path, simulation_speed: float = 1.0):
         super().__init__(simulation_speed=simulation_speed)
+        self.track_centerline = pd.read_pickle(centerline_path)
         self.prev_state = None
-        self.total_distance = 0.0
+        self.distance_travelled = 0.0
+        self.speed_ema = 0.0
 
     def on_deregistered(self, iface):
         print("Client deregistered")
@@ -36,7 +43,7 @@ class FeatureExtractionClient(BaseClient):
         prev_pos = self.prev_state.position if self.prev_state else None
 
         if prev_pos:
-            self.total_distance += distance(curr_pos, prev_pos)
+            self.distance_travelled += distance(curr_pos, prev_pos)
 
         position_delta = (
             np.array((0.0, 0.0, 0.0)) if prev_pos is None else (curr_pos - prev_pos)
@@ -46,17 +53,32 @@ class FeatureExtractionClient(BaseClient):
         yaw = orientation[0]
         forward_vec = np.array([np.cos(yaw), 0.0, np.sin(yaw)])
 
+        self.speed_ema = 0.99 * self.speed_ema + 0.01 * state.display_speed
+
+        # find closest point on track centerline and progress along track
+        # centerline positions as (N,3) array
+        center_positions = self.track_centerline[["position_x", "position_y", "position_z"]].to_numpy()
+        # compute euclidean distances to each centerline point
+        dists = np.linalg.norm(center_positions - curr_pos, axis=1)
+        min_idx = int(np.argmin(dists))
+        distance_to_closest = float(dists[min_idx])
+        centerline_distance = float(self.track_centerline.iloc[min_idx]["distance"])
+        total_track_length = float(self.track_centerline.iloc[-1]["distance"])
+        track_progress = centerline_distance / total_track_length if total_track_length > 0 else 0.0
+
         feat = FeatureVector(
             speed=state.display_speed,
+            speed_ema=self.speed_ema,
             position=curr_pos,
             position_delta=position_delta,
             speed_vec=np.array(state.velocity),
             orientation=orientation,
             forward_vec=forward_vec,
-            total_distance=self.total_distance,
+            track_progress=track_progress,
+            distance_to_centerline=distance_to_closest,
         )
 
         self.prev_state = deepcopy(state)
 
-        if time % 100 == 0:
-            print(asdict(feat), sep="\n")
+        if time % 1000 == 0:
+            print(feat)
