@@ -61,7 +61,7 @@ class FeatureExtractionClient(BaseClient):
         # compute euclidean distances to each centerline point
         dists = np.linalg.norm(center_positions - curr_pos, axis=1)
         min_idx = int(np.argmin(dists))
-        distance_to_closest = float(dists[min_idx])
+
         centerline_distance = float(self.track_centerline.iloc[min_idx]["distance"])
         total_track_length = float(self.track_centerline.iloc[-1]["distance"])
         track_progress = centerline_distance / total_track_length if total_track_length > 0 else 0.0
