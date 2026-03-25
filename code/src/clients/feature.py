@@ -17,13 +17,14 @@ def distance(a, b) -> float:
 
 
 class FeatureExtractionClient(BaseClient):
-    prev_state: SimStateData | None
-    track_centerline: pd.DataFrame
+    __prev_state: SimStateData | None
+    __track_centerline: pd.DataFrame
+    last_feat: FeatureVector | None
 
     def __init__(self, centerline_path: Path, simulation_speed: float = 1.0):
         super().__init__(simulation_speed=simulation_speed)
-        self.track_centerline = pd.read_pickle(centerline_path)
-        self.prev_state = None
+        self.__track_centerline = pd.read_pickle(centerline_path)
+        self.__prev_state = None
         self.distance_travelled = 0.0
         self.speed_ema = 0.0
 
@@ -40,7 +41,7 @@ class FeatureExtractionClient(BaseClient):
         state = iface.get_simulation_state()
 
         curr_pos = np.array(state.position)
-        prev_pos = self.prev_state.position if self.prev_state else None
+        prev_pos = self.__prev_state.position if self.__prev_state else None
 
         if prev_pos:
             self.distance_travelled += distance(curr_pos, prev_pos)
@@ -57,16 +58,16 @@ class FeatureExtractionClient(BaseClient):
 
         # find closest point on track centerline and progress along track
         # centerline positions as (N,3) array
-        center_positions = self.track_centerline[["position_x", "position_y", "position_z"]].to_numpy()
+        center_positions = self.__track_centerline[["position_x", "position_y", "position_z"]].to_numpy()
         # compute euclidean distances to each centerline point
         dists = np.linalg.norm(center_positions - curr_pos, axis=1)
         min_idx = int(np.argmin(dists))
 
-        centerline_distance = float(self.track_centerline.iloc[min_idx]["distance"])
-        total_track_length = float(self.track_centerline.iloc[-1]["distance"])
+        centerline_distance = float(self.__track_centerline.iloc[min_idx]["distance"])
+        total_track_length = float(self.__track_centerline.iloc[-1]["distance"])
         track_progress = centerline_distance / total_track_length if total_track_length > 0 else 0.0
 
-        feat = FeatureVector(
+        self.last_feat = FeatureVector(
             speed=state.display_speed,
             speed_ema=self.speed_ema,
             position=curr_pos,
@@ -78,7 +79,7 @@ class FeatureExtractionClient(BaseClient):
             distance_to_centerline=(curr_pos - center_positions[min_idx]),
         )
 
-        self.prev_state = deepcopy(state)
+        self.__prev_state = deepcopy(state)
 
         if time % 1000 == 0:
-            print(feat)
+            print(self.last_feat)
