@@ -35,7 +35,7 @@ class RecordClient(BaseClient):
             left=state.input_left,
             right=state.input_right,
         )
-        
+
         relative_time = time
         game_state = ReducedGameState(
             time=relative_time,

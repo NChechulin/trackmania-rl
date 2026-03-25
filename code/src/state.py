@@ -53,6 +53,7 @@ class InputState:
 
         return InputState(gas=gas, steer=steer)
 
+
 @dataclass
 class ReducedGameState:
     time: int
@@ -67,12 +68,15 @@ class ReducedGameState:
             velocity=tm_state.velocity,
         )
 
+
 @dataclass
 class ActionSequence:
     actions: dict[int, InputState] = field(default_factory=dict)
     game_states: dict[int, ReducedGameState] = field(default_factory=dict)
 
-    def append(self, time: int, action: InputState, game_state: ReducedGameState | None = None):
+    def append(
+        self, time: int, action: InputState, game_state: ReducedGameState | None = None
+    ):
         self.actions[time] = action
         self.game_states[time] = game_state
 
@@ -84,17 +88,19 @@ class ActionSequence:
         # Remove actions with time > given time
         self.actions = {t: action for t, action in self.actions.items() if t <= time}
         # Remove game states with time > given time
-        self.game_states = {t: state for t, state in self.game_states.items() if t <= time}
+        self.game_states = {
+            t: state for t, state in self.game_states.items() if t <= time
+        }
 
     def to_dataframe(self) -> pd.DataFrame:
         """Convert ActionSequence to DataFrame with time as index."""
         data = []
         # Get all unique times from both actions and game_states
         all_times = sorted(set(self.actions.keys()) | set(self.game_states.keys()))
-        
+
         for time in all_times:
             row = {"time": time}
-            
+
             # Add action data if available
             if time in self.actions:
                 row["steer"] = self.actions[time].steer
@@ -102,7 +108,7 @@ class ActionSequence:
             else:
                 row["steer"] = None
                 row["gas"] = None
-            
+
             # Add game state data if available
             if time in self.game_states and self.game_states[time] is not None:
                 game_state = self.game_states[time]
@@ -115,9 +121,9 @@ class ActionSequence:
                 row["position_y"] = None
                 row["position_z"] = None
                 row["velocity"] = None
-            
+
             data.append(row)
-        
+
         df = pd.DataFrame(data)
         df.set_index("time", inplace=True)
         return df
@@ -126,7 +132,7 @@ class ActionSequence:
         """Write ActionSequence to CSV file with time as index."""
         df = self.to_dataframe()
         df.to_csv(path)
-    
+
     def write_pickle(self, path: Path):
         """Write ActionSequence to pickle file."""
         with open(path, "wb") as fh:
@@ -137,14 +143,14 @@ class ActionSequence:
         """Create ActionSequence from DataFrame with time as index."""
         actions = {}
         game_states = {}
-        
+
         # Ensure time is the index
         if df.index.name != "time":
             if "time" in df.columns:
                 df = df.set_index("time")
             else:
                 raise ValueError("DataFrame must have 'time' as index or column")
-        
+
         for time in df.index:
             # Reconstruct action if steer and gas are available
             if "steer" in df.columns and "gas" in df.columns:
@@ -152,9 +158,12 @@ class ActionSequence:
                 gas = df.loc[time, "gas"]
                 if pd.notna(steer) and pd.notna(gas):
                     actions[time] = InputState(steer=float(steer), gas=float(gas))
-            
+
             # Reconstruct game state if position and velocity are available
-            if all(col in df.columns for col in ["position_x", "position_y", "position_z", "velocity"]):
+            if all(
+                col in df.columns
+                for col in ["position_x", "position_y", "position_z", "velocity"]
+            ):
                 pos_x = df.loc[time, "position_x"]
                 pos_y = df.loc[time, "position_y"]
                 pos_z = df.loc[time, "position_z"]
@@ -165,7 +174,7 @@ class ActionSequence:
                         position=(float(pos_x), float(pos_y), float(pos_z)),
                         velocity=float(velocity),
                     )
-        
+
         return ActionSequence(actions=actions, game_states=game_states)
 
     @staticmethod

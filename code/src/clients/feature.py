@@ -58,14 +58,18 @@ class FeatureExtractionClient(BaseClient):
 
         # find closest point on track centerline and progress along track
         # centerline positions as (N,3) array
-        center_positions = self.__track_centerline[["position_x", "position_y", "position_z"]].to_numpy()
+        center_positions = self.__track_centerline[
+            ["position_x", "position_y", "position_z"]
+        ].to_numpy()
         # compute euclidean distances to each centerline point
         dists = np.linalg.norm(center_positions - curr_pos, axis=1)
         min_idx = int(np.argmin(dists))
 
         centerline_distance = float(self.__track_centerline.iloc[min_idx]["distance"])
         total_track_length = float(self.__track_centerline.iloc[-1]["distance"])
-        track_progress = centerline_distance / total_track_length if total_track_length > 0 else 0.0
+        track_progress = (
+            centerline_distance / total_track_length if total_track_length > 0 else 0.0
+        )
 
         self.last_feat = FeatureVector(
             speed=state.display_speed,

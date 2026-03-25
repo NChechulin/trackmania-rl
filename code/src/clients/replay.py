@@ -65,7 +65,7 @@ class ReplayClient(BaseClient):
             **replay_action.to_binary_tm_input(),
             sim_clear_buffer=True,
         )
-        
+
         # restart the race on finish
         state = iface.get_simulation_state()
         if self.finished:
