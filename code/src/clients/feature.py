@@ -75,7 +75,7 @@ class FeatureExtractionClient(BaseClient):
             orientation=orientation,
             forward_vec=forward_vec,
             track_progress=track_progress,
-            distance_to_centerline=distance_to_closest,
+            distance_to_centerline=(curr_pos - center_positions[min_idx]),
         )
 
         self.prev_state = deepcopy(state)
