@@ -80,6 +80,3 @@ class FeatureExtractionClient(BaseClient):
         )
 
         self.__prev_state = deepcopy(state)
-
-        if time % 1000 == 0:
-            print(self.last_feat)
