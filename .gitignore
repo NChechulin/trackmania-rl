@@ -398,3 +398,6 @@ poetry.toml
 pyrightconfig.json
 
 temp_experiments/
+
+runs/
+*.0
