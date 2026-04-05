@@ -1,0 +1,40 @@
+\include{prelude.tex}
+
+\begin{document}
+\input{titlepage.tex}
+\newpage
+\setcounter{page}{2}
+
+{
+	\hypersetup{linkcolor=black}
+	\tableofcontents
+}
+
+\newpage
+
+\newpage
+\section*{Аннотация}
+Цель работы --- исследовать и сравнить эффективность различных алгоритмов обучения с подкреплением (Reinforcement Learning, RL) при решении задач автономного управления в игровой среде TrackMania.
+В ходе исследования планируется реализовать и обучить несколько RL-агентов с использованием современных алгоритмов (например, DQN, PPO, SAC и др.), а также провести их сравнительный анализ по ключевым метрикам производительности, таким как скорость прохождения трассы, стабильность поведения и способность к обобщению. Результаты работы позволят оценить применимость различных подходов обучения с подкреплением для задач управления в динамических и частично наблюдаемых средах.
+
+\section*{Abstract}
+The purpose of the work is to investigate and compare the effectiveness of various Reinforcement Learning (RL) algorithms in solving autonomous control tasks in the TrackMania gaming environment.
+During the research, it is planned to implement and train several RL agents using modern algorithms (for example, DQN, PPO, SAC, etc.), as well as conduct their comparative analysis on key performance metrics such as track speed, behavior stability, and generalization ability. The results of the work will make it possible to evaluate the applicability of various reinforcement learning approaches to management tasks in dynamic and partially observable environments.
+
+\addcontentsline{toc}{section}{Аннотация}
+
+\section*{Ключевые слова}
+Глубинное обучение, Обучение с подкреплением.
+\pagebreak
+
+\include{introduction.tex}
+\include{lit-review.tex}
+
+\newpage
+\printbibliography[heading=bibintoc,sorting=ntvy]
+
+\newpage
+
+\include{appendix}
+
+\end{document}
