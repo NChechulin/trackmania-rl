@@ -1,6 +1,7 @@
-\documentclass[a4paper,12pt]{extarticle}
+\documentclass[a4paper,14pt]{extarticle}
 \usepackage{geometry}
 \usepackage[T1]{fontenc}
+% \usepackage{newtxtext,newtxmath} % Modern Times Clone (better than times or mathptmx)
 \usepackage[utf8]{inputenc}
 \usepackage[english,russian]{babel}
 \usepackage{amsmath}
@@ -15,6 +16,7 @@
 \usepackage{subcaption}
 \usepackage{listings}
 \usepackage{indentfirst}
+\usepackage{xcolor}
 \usepackage[
 backend=biber,
 style=gost-numeric,
@@ -55,3 +57,6 @@ maxbibnames=99
 \renewcommand{\labelenumii}{\arabic{enumi}.\arabic{enumii}.}% Меняем везде перечисления на цифра.цифра
 \renewcommand{\theenumiii}{.\arabic{enumiii}}% Меняем везде перечисления на цифра.цифра
 \renewcommand{\labelenumiii}{\arabic{enumi}.\arabic{enumii}.\arabic{enumiii}.}% Меняем везде перечисления на цифра.цифра
+
+\newcommand{\todo}[1]{\textcolor{orange!80!black}{\textbf{TODO:} #1}}
+\newcommand{\fixme}[1]{\textcolor{red!75!black}{\textbf{FIXME:} #1}}
