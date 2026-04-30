@@ -51,9 +51,7 @@ class PPOClient(FeatureExtractionClient):
         self._rollout_dones = []
         self._episode_reward = 0.0
         self._stuck_steps = 0
-        self._stuck_speed_threshold = 8.0
-        self._stuck_progress_eps = 1e-3
-        self._max_stuck_steps = 200 # 2 seconds at 10ms step time
+        self._max_stuck_steps = 400  # 4 seconds at 10ms step time
         self._prev_action = None
         self._steer_flip_deadzone = 0.15
         self._steer_flip_penalty_weight = 0.2
@@ -115,6 +113,21 @@ class PPOClient(FeatureExtractionClient):
         if self.model_path is not None and self.model_path.exists():
             self.ppo_agent.load(str(self.model_path))
 
+    def _longitudinal_speed(self, feat: FeatureVector) -> float:
+        """
+        Use the normalized forward component of the local velocity vector.
+        Positive = moving forward, negative = moving backward.
+        """
+        return float(feat.forward_speed_norm)
+
+    def _is_stuck(self, feat: FeatureVector) -> bool:
+        """
+        A car is stuck when it is physically not moving.
+        The normalized threshold is intentionally small so slow cornering does
+        not trip the detector.
+        """
+        return abs(self._longitudinal_speed(feat)) < 0.001
+
     def _compute_reward(
         self,
         prev_feat: FeatureVector,
@@ -123,56 +136,71 @@ class PPOClient(FeatureExtractionClient):
         done: bool,
         stuck: bool,
         timeout: bool,
-    ) -> tuple[float, float, float]:
+    ) -> tuple[float, dict, float, float]:
+
+        # ── BASIC SIGNALS ─────────────────────────────────────────────
         delta_progress = curr_feat.track_progress - prev_feat.track_progress
-        centerline_dist = float(np.linalg.norm(curr_feat.distance_to_centerline))
-        speed_norm = float(curr_feat.speed) / 300.0
-        steer_value = float(prev_action[0].item())
-        gas_value = float(prev_action[1].item())
-        throttle = max(0.0, gas_value)
-        brake = max(0.0, -gas_value)
+        speed_norm = float(curr_feat.speed_ema_norm)
 
-        # Keep reward terms on comparable scales to avoid unstable policy updates.
-        reward = 500.0 * delta_progress
-        reward += -0.25 * max(0.0, centerline_dist - 0.2)
-        reward += 0.8 * speed_norm
+        steer = float(prev_action[0].item())
+        gas = float(prev_action[1].item())
 
-        # Penalize pressing gas when not making forward progress.
-        if curr_feat.speed < self._stuck_speed_threshold and throttle > 0.4:
-            reward -= 0.15 * throttle
-        if delta_progress < self._stuck_progress_eps and throttle > 0.4:
-            reward -= 0.20 * throttle
+        throttle = max(0.0, gas)
+        brake = max(0.0, -gas)
 
-        # Mildly discourage excessive braking to avoid stop-start behavior.
-        reward -= 10 * (brake**2)
-        reward -= 0.1 * abs(steer_value)
+        movement_vec = np.asarray(curr_feat.position_delta_local, dtype=float)
+        track_vec = np.asarray(curr_feat.track_direction_local, dtype=float)
 
-        movement_vec = np.asarray(curr_feat.position_delta, dtype=float)
-        target_vec = np.asarray(curr_feat.to_next_centerline_vec, dtype=float)
         move_norm = float(np.linalg.norm(movement_vec))
-        target_norm = float(np.linalg.norm(target_vec))
-        alignment_cos = 1.0
-        direction_penalty = 0.0
-        if move_norm > 1e-6 and target_norm > 1e-6:
+        track_norm = float(np.linalg.norm(track_vec))
+
+        alignment_cos = -1.0
+        if move_norm > 1e-6 and track_norm > 1e-6:
             alignment_cos = float(
                 np.clip(
-                    np.dot(movement_vec, target_vec) / (move_norm * target_norm),
+                    np.dot(movement_vec, track_vec) / (move_norm * track_norm),
                     -1.0,
                     1.0,
                 )
             )
-            # 0 when aligned, 1 when orthogonal, 2 when opposite.
-            direction_penalty = 0.12 * (1.0 - alignment_cos)
-            reward -= direction_penalty
 
-        # if done and self.finished:
-        #     reward += 1500.0
-        if stuck:
-            reward -= 2500.0
-        elif timeout:
-            reward -= 50.0
+        alignment = max(0.0, alignment_cos)
 
-        return float(reward), float(direction_penalty), float(alignment_cos)
+        # ── REWARD COMPONENTS ─────────────────────────────────────────
+        reward = {}
+
+        # 1. Main objective
+        reward["progress"] = 5.0 * delta_progress * alignment
+
+        # 2. Movement encouragement
+        reward["throttle"] = 0.2 * throttle * alignment
+
+        # 3. Speed (small helper)
+        reward["speed"] = 0.1 * speed_norm * alignment
+
+        # 4. Wrong direction penalty
+        reward["wrong_direction"] = -1.0 * max(0.0, -alignment_cos)
+
+        # 5. Stuck penalty
+        reward["stuck"] = -1.5 if speed_norm < 0.05 else 0.0
+
+        # 6. Smoothness
+        reward["steer_penalty"] = -0.02 * (steer**2)
+        reward["brake_penalty"] = -0.02 * (brake**2)
+
+        # ── TERMINAL ──────────────────────────────────────────────────
+        reward["finish"] = 10.0 if (done and self.finished) else 0.0
+        reward["timeout"] = -5.0 if timeout else 0.0
+
+        # ── TOTAL ─────────────────────────────────────────────────────
+        total_reward = float(sum(reward.values())) / 100
+
+        return (
+            total_reward,
+            # reward,  # <-- full breakdown for logging
+            float(max(0.0, -alignment_cos)),  # wrong direction magnitude
+            float(alignment_cos),  # raw alignment
+        )
 
     def _finalize_pending_transition(
         self,
@@ -205,7 +233,10 @@ class PPOClient(FeatureExtractionClient):
         self._rollout_dones.append(float(done))
         self._episode_reward += reward
 
-        if self.tb_writer is not None and self.total_steps % self.tb_step_log_interval == 0:
+        if (
+            self.tb_writer is not None
+            and self.total_steps % self.tb_step_log_interval == 0
+        ):
             self.tb_writer.add_scalar("train/reward_step", reward, self.total_steps)
             self.tb_writer.add_scalar(
                 "train/track_progress",
@@ -214,7 +245,22 @@ class PPOClient(FeatureExtractionClient):
             )
             self.tb_writer.add_scalar(
                 "train/centerline_distance",
-                float(np.linalg.norm(curr_feat.distance_to_centerline)),
+                float(abs(curr_feat.lateral_error_norm)),
+                self.total_steps,
+            )
+            self.tb_writer.add_scalar(
+                "train/progress_delta",
+                float(curr_feat.progress_delta),
+                self.total_steps,
+            )
+            self.tb_writer.add_scalar(
+                "train/acceleration_norm",
+                float(curr_feat.acceleration_norm),
+                self.total_steps,
+            )
+            self.tb_writer.add_scalar(
+                "train/angular_velocity_norm",
+                float(curr_feat.angular_velocity_norm),
                 self.total_steps,
             )
             self.tb_writer.add_scalar(
@@ -235,6 +281,16 @@ class PPOClient(FeatureExtractionClient):
             self.tb_writer.add_scalar(
                 "train/movement_target_alignment_cos",
                 alignment_cos,
+                self.total_steps,
+            )
+            self.tb_writer.add_scalar(
+                "train/stuck_steps",
+                float(self._stuck_steps),
+                self.total_steps,
+            )
+            self.tb_writer.add_scalar(
+                "train/longitudinal_speed",
+                float(self._longitudinal_speed(curr_feat)),
                 self.total_steps,
             )
 
@@ -275,7 +331,7 @@ class PPOClient(FeatureExtractionClient):
             advantages=advantages,
         )
 
-    def _end_episode(self, iface: TMInterface, timeout: bool):
+    def _end_episode(self, iface: TMInterface, timeout: bool, stuck: bool):
         episode_len = len(self._rollout_rewards)
         metrics = self._train_rollout()
         self.episode_idx += 1
@@ -323,7 +379,9 @@ class PPOClient(FeatureExtractionClient):
                 )
             self.tb_writer.flush()
 
-        if timeout:
+        if stuck:
+            print("Episode terminated by stuck detection")
+        elif timeout:
             print("Episode terminated by timeout")
         elif self.finished:
             print("Episode finished")
@@ -355,7 +413,7 @@ class PPOClient(FeatureExtractionClient):
         if time < 0:
             return
 
-        if self.last_feat is None or time < 100:
+        if self.last_feat is None:
             iface.set_input_state(
                 accelerate=True,
                 steer=0,
@@ -366,36 +424,32 @@ class PPOClient(FeatureExtractionClient):
         self._init_agent_if_needed(self.last_feat)
 
         state = iface.get_simulation_state()
-        stuck = False
-        if self._pending_transition is not None:
-            prev_feat = self._pending_transition["feat"]
-            prev_action = self._pending_transition["action"]
-            delta_progress = self.last_feat.track_progress - prev_feat.track_progress
-            throttle = max(0.0, float(prev_action[1].item()))
-            if (
-                self.last_feat.speed < self._stuck_speed_threshold
-                and delta_progress < self._stuck_progress_eps
-            ):
-                self._stuck_steps += 1
-            else:
-                self._stuck_steps = 0
 
-            stuck = self._stuck_steps >= self._max_stuck_steps
+        # ── Stuck detection (geometry-based, no dependency on broken speed) ───
+        # Count steps where the car is physically stationary. Reset as soon as
+        # it moves. This replaces the old speed + delta_progress heuristic.
+        if self._is_stuck(self.last_feat):
+            self._stuck_steps += 1
+        else:
+            self._stuck_steps = 0
 
-        timeout = state.race_time > self.max_episode_time_ms or stuck
-        done = self.finished or timeout
+        stuck = self._stuck_steps >= self._max_stuck_steps
+
+        # ── Termination: keep stuck and timeout as separate flags ─────────────
+        # Previously: timeout = race_time > max OR stuck, which folded stuck into
+        # the timeout penalty. Now they are distinct so reward accounting is clean.
+        timed_out = state.race_time > self.max_episode_time_ms
+        done = self.finished or timed_out
 
         self._finalize_pending_transition(
             curr_feat=self.last_feat,
             done=done,
-            timeout=timeout,
+            timeout=timed_out,
             stuck=stuck,
         )
 
         if done:
-            self._end_episode(iface, timeout=timeout)
-            if stuck:
-                print("Episode terminated by stuck detection")
+            self._end_episode(iface, timeout=timed_out, stuck=stuck)
             return
 
         (
@@ -430,9 +484,3 @@ class PPOClient(FeatureExtractionClient):
         }
         self._prev_action = action.detach().clone()
         self.total_steps += 1
-
-        if time % 5000 == 0 or done:
-            print(
-                f"PPO step {self.total_steps}: action={input_state}, "
-                f"episode_reward={self._episode_reward:.3f}"
-            )

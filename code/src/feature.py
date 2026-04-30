@@ -7,18 +7,44 @@ Vec3D = np.ndarray
 
 @dataclass
 class FeatureVector:
-    # core state
-    speed: float
-    speed_ema: float
-    position: Vec3D
-    position_delta: Vec3D
-    speed_vec: Vec3D
-    orientation: Vec3D
-    forward_vec: Vec3D
+    """Normalized observation features for the Trackmania policy.
+
+    Fields:
+    - speed_norm: vehicle speed magnitude normalized by the configured scale.
+    - speed_ema_norm: exponential moving average of normalized speed.
+    - forward_speed_norm: signed forward velocity in the car-local frame.
+    - lateral_speed_norm: signed sideways velocity in the car-local frame.
+    - lateral_error_norm: signed lateral offset from the centerline.
+    - heading_error_norm: signed heading mismatch against the track direction.
+    - track_progress: normalized progress along the lap centerline.
+    - progress_delta: change in normalized progress since the previous step.
+    - acceleration_norm: change in speed_norm over time.
+    - angular_velocity_norm: change in yaw over time, normalized by pi.
+    - velocity_local: world velocity projected into the car-local frame.
+    - position_delta_local: step-to-step displacement projected locally.
+    - to_centerline_local: vector from the car to the projected centerline point.
+    - track_direction_local: local unit direction of the immediate track tangent.
+    - future_direction_5m_local: local unit direction 5m ahead on the centerline.
+    - future_direction_15m_local: local unit direction 15m ahead on the centerline.
+    - future_direction_30m_local: local unit direction 30m ahead on the centerline.
+    """
+    speed_norm: float
+    speed_ema_norm: float
+    forward_speed_norm: float
+    lateral_speed_norm: float
+    lateral_error_norm: float
+    heading_error_norm: float
     track_progress: float
-    to_next_centerline_vec: Vec3D
-    distance_to_centerline: Vec3D
-    is_moving_backwards: float
+    progress_delta: float
+    acceleration_norm: float
+    angular_velocity_norm: float
+    velocity_local: Vec3D
+    position_delta_local: Vec3D
+    to_centerline_local: Vec3D
+    track_direction_local: Vec3D
+    future_direction_5m_local: Vec3D
+    future_direction_15m_local: Vec3D
+    future_direction_30m_local: Vec3D
 
     def to_flat_dict(self) -> dict:
         out = {}

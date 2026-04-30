@@ -12,9 +12,9 @@ class BaseClient(Client):
 
     def on_registered(self, iface: TMInterface) -> None:
         # print(f"Registered to {iface.server_name}")
+        self.finished = False
         iface.set_speed(self.simulation_speed)
         iface.give_up()
-        self.finished = False
 
     def on_deregistered(self, iface: TMInterface):
         return

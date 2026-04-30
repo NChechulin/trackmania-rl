@@ -6,6 +6,12 @@ import numpy as np
 import pandas as pd
 
 
+_SPEED_SCALE = 300.0
+_POSITION_DELTA_SCALE = 5.0
+_CENTERLINE_DISTANCE_SCALE = 25.0
+_FUTURE_LOOKAHEADS = (5.0, 15.0, 30.0)
+
+
 def distance(a, b) -> float:
     return float(np.linalg.norm(b - a))
 
@@ -21,12 +27,18 @@ class FeatureExtractionClient(BaseClient):
         self._center_positions = self.__track_centerline[
             ["position_x", "position_y", "position_z"]
         ].to_numpy(dtype=float)
-        self._center_distances = self.__track_centerline["distance"].to_numpy(dtype=float)
+        self._center_distances = self.__track_centerline["distance"].to_numpy(
+            dtype=float
+        )
         self._last_nearest_idx = None
         self._local_search_radius = 128
         self.last_feat = None
         self.distance_travelled = 0.0
-        self.speed_ema = 0.0
+        self.speed_ema_norm = 0.0
+        self._prev_time: int | None = None
+        self._prev_speed_norm = 0.0
+        self._prev_yaw: float | None = None
+        self._prev_track_progress = 0.0
 
     def on_deregistered(self, iface):
         print("Client deregistered")
@@ -84,6 +96,92 @@ class FeatureExtractionClient(BaseClient):
 
         return best_progress, best_proj, best_next_idx
 
+    def _normalize_vector(
+        self,
+        vec: np.ndarray,
+        fallback: np.ndarray | None = None,
+    ) -> np.ndarray:
+        norm = float(np.linalg.norm(vec))
+        if norm <= 1e-12:
+            if fallback is None:
+                return np.zeros_like(vec, dtype=float)
+            return np.asarray(fallback, dtype=float)
+        return np.asarray(vec, dtype=float) / norm
+
+    def _basis_from_yaw_pitch_roll(
+        self,
+        orientation: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        yaw = float(orientation[0])
+        pitch = float(orientation[1]) if orientation.shape[0] > 1 else 0.0
+
+        forward = np.array(
+            [
+                np.cos(yaw) * np.cos(pitch),
+                np.sin(pitch),
+                np.sin(yaw) * np.cos(pitch),
+            ],
+            dtype=float,
+        )
+        forward = self._normalize_vector(forward, np.array([1.0, 0.0, 0.0]))
+
+        up_world = np.array([0.0, 1.0, 0.0], dtype=float)
+        right = np.cross(up_world, forward)
+        right = self._normalize_vector(right, np.array([0.0, 0.0, 1.0]))
+        up = self._normalize_vector(np.cross(forward, right), up_world)
+
+        basis = np.stack([forward, right, up], axis=0)
+        return basis, forward, right, up
+
+    def _world_to_local(self, vec: np.ndarray, basis: np.ndarray) -> np.ndarray:
+        return basis @ np.asarray(vec, dtype=float)
+
+    def _sample_centerline_position(self, distance_along_track: float) -> np.ndarray:
+        clipped_distance = float(
+            np.clip(
+                distance_along_track,
+                self._center_distances[0],
+                self._center_distances[-1],
+            )
+        )
+        x = float(
+            np.interp(
+                clipped_distance,
+                self._center_distances,
+                self._center_positions[:, 0],
+            )
+        )
+        y = float(
+            np.interp(
+                clipped_distance,
+                self._center_distances,
+                self._center_positions[:, 1],
+            )
+        )
+        z = float(
+            np.interp(
+                clipped_distance,
+                self._center_distances,
+                self._center_positions[:, 2],
+            )
+        )
+        return np.array([x, y, z], dtype=float)
+
+    def _track_direction_local(
+        self,
+        basis: np.ndarray,
+        projected_center: np.ndarray,
+        centerline_distance: float,
+        lookahead: float,
+    ) -> np.ndarray:
+        future_point = self._sample_centerline_position(centerline_distance + lookahead)
+        direction_world = self._normalize_vector(future_point - projected_center, basis[0])
+        direction_local = self._world_to_local(direction_world, basis)
+        return self._normalize_vector(direction_local, np.array([1.0, 0.0, 0.0]))
+
+    def _wrap_angle(self, angle: float) -> float:
+        return float((angle + np.pi) % (2.0 * np.pi) - np.pi)
+
     def _find_nearest_idx(self, curr_pos: np.ndarray) -> int:
         n = self._center_positions.shape[0]
         if self._last_nearest_idx is None:
@@ -112,6 +210,9 @@ class FeatureExtractionClient(BaseClient):
 
         curr_pos = np.array(state.position)
         prev_pos = self.__prev_pos
+        orientation = np.array(state.yaw_pitch_roll, dtype=float)
+        basis, _, _, _ = self._basis_from_yaw_pitch_roll(orientation)
+        curr_yaw = float(orientation[0])
 
         if prev_pos is not None:
             self.distance_travelled += distance(curr_pos, prev_pos)
@@ -120,54 +221,114 @@ class FeatureExtractionClient(BaseClient):
             np.array((0.0, 0.0, 0.0)) if prev_pos is None else (curr_pos - prev_pos)
         )
 
-        orientation = np.array(state.yaw_pitch_roll)
-        yaw = orientation[0]
-        forward_vec = np.array([np.cos(yaw), 0.0, np.sin(yaw)])
-
-        self.speed_ema = 0.99 * self.speed_ema + 0.01 * state.display_speed
-
         # find closest point on track centerline and progress along track
         # centerline positions as (N,3) array
         min_idx = self._find_nearest_idx(curr_pos)
         self._last_nearest_idx = min_idx
 
-        centerline_distance, projected_center, next_idx = self._interpolated_track_progress(
-            curr_pos=curr_pos,
-            center_positions=self._center_positions,
-            center_distances=self._center_distances,
-            nearest_idx=min_idx,
+        centerline_distance, projected_center, next_idx = (
+            self._interpolated_track_progress(
+                curr_pos=curr_pos,
+                center_positions=self._center_positions,
+                center_distances=self._center_distances,
+                nearest_idx=min_idx,
+            )
         )
         total_track_length = float(self._center_distances[-1])
         track_progress = (
             centerline_distance / total_track_length if total_track_length > 0 else 0.0
         )
 
-        to_next_centerline_vec = self._center_positions[next_idx] - curr_pos
+        progress_delta = 0.0
+        if self._prev_time is not None:
+            progress_delta = track_progress - self._prev_track_progress
 
-        def is_moving_backwards(velocity, forward):
-            v = np.asarray(velocity, dtype=float)
-            f = np.asarray(forward, dtype=float)
+        velocity_world = np.array(state.velocity, dtype=float)
+        velocity_local = self._world_to_local(velocity_world, basis) / _SPEED_SCALE
+        position_delta_local = (
+            self._world_to_local(position_delta, basis) / _POSITION_DELTA_SCALE
+        )
 
-            # normalize (important)
-            v_norm = v / (np.linalg.norm(v) + 1e-8)
-            f_norm = f / (np.linalg.norm(f) + 1e-8)
+        speed_norm = float(np.linalg.norm(velocity_world) / _SPEED_SCALE)
+        forward_speed_norm = float(velocity_local[0])
+        lateral_speed_norm = float(velocity_local[1])
 
-            alignment = np.dot(v_norm, f_norm)
+        projected_center = np.array(projected_center, dtype=float)
+        to_centerline_local = (
+            self._world_to_local(projected_center - curr_pos, basis)
+            / _CENTERLINE_DISTANCE_SCALE
+        )
+        lateral_error_norm = float(to_centerline_local[1])
 
-            return alignment < 0
+        track_direction_local = self._track_direction_local(
+            basis=basis,
+            projected_center=projected_center,
+            centerline_distance=centerline_distance,
+            lookahead=1.0,
+        )
+        heading_error_norm = float(
+            self._wrap_angle(
+                np.arctan2(track_direction_local[1], track_direction_local[0])
+            )
+            / np.pi
+        )
+
+        future_direction_5m_local = self._track_direction_local(
+            basis=basis,
+            projected_center=projected_center,
+            centerline_distance=centerline_distance,
+            lookahead=_FUTURE_LOOKAHEADS[0],
+        )
+        future_direction_15m_local = self._track_direction_local(
+            basis=basis,
+            projected_center=projected_center,
+            centerline_distance=centerline_distance,
+            lookahead=_FUTURE_LOOKAHEADS[1],
+        )
+        future_direction_30m_local = self._track_direction_local(
+            basis=basis,
+            projected_center=projected_center,
+            centerline_distance=centerline_distance,
+            lookahead=_FUTURE_LOOKAHEADS[2],
+        )
+
+        dt_seconds = 0.0
+        if self._prev_time is not None:
+            dt_seconds = max((time - self._prev_time) / 1000.0, 0.0)
+
+        acceleration_norm = 0.0
+        angular_velocity_norm = 0.0
+        if dt_seconds > 1e-6:
+            acceleration_norm = (speed_norm - self._prev_speed_norm) / dt_seconds
+            previous_yaw = curr_yaw if self._prev_yaw is None else self._prev_yaw
+            angular_velocity_norm = (
+                self._wrap_angle(curr_yaw - previous_yaw) / dt_seconds / np.pi
+            )
+
+        self.speed_ema_norm = 0.99 * self.speed_ema_norm + 0.01 * speed_norm
 
         self.last_feat = FeatureVector(
-            speed=state.display_speed,
-            speed_ema=self.speed_ema,
-            position=curr_pos,
-            position_delta=position_delta,
-            speed_vec=np.array(state.velocity),
-            orientation=orientation,
-            forward_vec=forward_vec,
+            speed_norm=speed_norm,
+            speed_ema_norm=self.speed_ema_norm,
+            forward_speed_norm=forward_speed_norm,
+            lateral_speed_norm=lateral_speed_norm,
+            lateral_error_norm=lateral_error_norm,
+            heading_error_norm=heading_error_norm,
             track_progress=track_progress,
-            to_next_centerline_vec=to_next_centerline_vec,
-            distance_to_centerline=(curr_pos - projected_center),
-            is_moving_backwards=is_moving_backwards(state.velocity, forward_vec),
+            progress_delta=progress_delta,
+            acceleration_norm=acceleration_norm,
+            angular_velocity_norm=angular_velocity_norm,
+            velocity_local=velocity_local,
+            position_delta_local=position_delta_local,
+            to_centerline_local=to_centerline_local,
+            track_direction_local=track_direction_local,
+            future_direction_5m_local=future_direction_5m_local,
+            future_direction_15m_local=future_direction_15m_local,
+            future_direction_30m_local=future_direction_30m_local,
         )
 
         self.__prev_pos = curr_pos.copy()
+        self._prev_time = time
+        self._prev_speed_norm = speed_norm
+        self._prev_yaw = curr_yaw
+        self._prev_track_progress = track_progress

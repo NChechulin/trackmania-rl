@@ -14,11 +14,11 @@ from state import InputState
 @dataclass
 class PPOConfig:
     lr: float = 3e-4
-    gamma: float = 0.99
-    gae_lambda: float = 0.95
+    gamma: float = 0.997
+    gae_lambda: float = 0.97
     clip_eps: float = 0.2
     vf_coef: float = 0.5
-    ent_coef: float = 0.01
+    ent_coef: float = 0.02
     max_grad_norm: float = 0.5
     ppo_epochs: int = 4
 

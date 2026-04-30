@@ -19,7 +19,13 @@ def main():
     )
     # action_sequence = ActionSequence.from_pickle(recording_path)
     # replay = GeneticClient(action_sequence=action_sequence, recording_path=None, simulation_speed=2.0)
-    ppo = PPOClient(centerline_path=centerline_path, simulation_speed=3)
+    ppo = PPOClient(
+        centerline_path=centerline_path,
+        simulation_speed=2,
+        deterministic=False,
+    )
+    # feat = FeatureExtractionClient(centerline_path=centerline_path, simulation_speed=0.02)
+
     # record = RecordClient(
     #     output_path=Path(
     #         r"C:\Users\chech\Documents\thesis\code\training-data\b1-user_input.pkl"
