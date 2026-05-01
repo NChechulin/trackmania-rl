@@ -5,6 +5,7 @@ import sys
 from clients.feature import FeatureExtractionClient
 from clients.record import RecordClient
 from clients.ppo import PPOClient
+from clients.road import RoadClient
 
 
 def main():
@@ -19,11 +20,12 @@ def main():
     )
     # action_sequence = ActionSequence.from_pickle(recording_path)
     # replay = GeneticClient(action_sequence=action_sequence, recording_path=None, simulation_speed=2.0)
-    ppo = PPOClient(
-        centerline_path=centerline_path,
-        simulation_speed=2,
-        deterministic=False,
-    )
+    # ppo = PPOClient(
+    #     centerline_path=centerline_path,
+    #     simulation_speed=6,
+    #     deterministic=False,
+    # )
+    road = RoadClient(simulation_speed=1.0)
     # feat = FeatureExtractionClient(centerline_path=centerline_path, simulation_speed=0.02)
 
     # record = RecordClient(
@@ -34,7 +36,7 @@ def main():
     # )
 
     run_client(
-        ppo,
+        road,
         server_name,
     )
 

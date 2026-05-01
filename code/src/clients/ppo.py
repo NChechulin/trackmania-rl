@@ -1,486 +1,449 @@
+from dataclasses import dataclass, field
 from pathlib import Path
-from datetime import datetime
+from typing import Any
+import time as systime
 
 import numpy as np
 import torch
-from torch.utils.tensorboard import SummaryWriter
-
+import torch.nn as nn
 from tminterface.interface import TMInterface
 
+from clients.feature import FeatureExtractionClient
+from clients.reward import TrackRewardCalculator
 from feature import FeatureVector
+from state import InputState
 
-from .feature import FeatureExtractionClient
-from .ppo_policy import PPOAgent
+_VECTOR_FIELDS = {
+    "velocity_local",
+    "position_delta_local",
+    "to_centerline_local",
+    "track_direction_local",
+    "future_direction_5m_local",
+    "future_direction_15m_local",
+    "future_direction_30m_local",
+}
+
+
+def _feature_dim() -> int:
+    from dataclasses import fields
+
+    return sum(
+        3 if field.name in _VECTOR_FIELDS else 1 for field in fields(FeatureVector)
+    )
+
+
+def _layer_init(
+    layer: nn.Linear, std: float = np.sqrt(2), bias_const: float = 0.0
+) -> nn.Linear:
+    torch.nn.init.orthogonal_(layer.weight, std)
+    torch.nn.init.constant_(layer.bias, bias_const)
+    return layer
+
+
+class ActorCritic(nn.Module):
+    def __init__(self, obs_dim: int, action_dim: int = 2):
+        super().__init__()
+        self.backbone = nn.Sequential(
+            _layer_init(nn.Linear(obs_dim, 256)),
+            nn.Tanh(),
+            _layer_init(nn.Linear(256, 256)),
+            nn.Tanh(),
+        )
+        self.actor_mean = _layer_init(nn.Linear(256, action_dim), std=0.01)
+        self.critic = _layer_init(nn.Linear(256, 1), std=1.0)
+        self.actor_log_std = nn.Parameter(torch.zeros(action_dim))
+
+    def get_dist_and_value(self, obs: torch.Tensor):
+        features = self.backbone(obs)
+        mean = torch.tanh(self.actor_mean(features))
+        std = self.actor_log_std.exp().expand_as(mean)
+        value = self.critic(features).squeeze(-1)
+        return mean, std, value
+
+    def get_action_and_value(
+        self,
+        obs: torch.Tensor,
+        action: torch.Tensor | None = None,
+        deterministic: bool = False,
+    ):
+        mean, std, value = self.get_dist_and_value(obs)
+        dist = torch.distributions.Normal(mean, std)
+
+        if action is None:
+            raw_action = mean if deterministic else dist.rsample()
+            action = torch.tanh(raw_action)
+        else:
+            action = action.clamp(-0.999999, 0.999999)
+            raw_action = torch.atanh(action)
+
+        log_prob = dist.log_prob(raw_action).sum(-1)
+        log_prob -= torch.log(1 - action.pow(2) + 1e-6).sum(-1)
+        entropy = dist.entropy().sum(-1)
+        return action, log_prob, entropy, value
+
+    def get_value(self, obs: torch.Tensor):
+        _, _, value = self.get_dist_and_value(obs)
+        return value
+
+
+@dataclass
+class RolloutBatch:
+    observations: list[np.ndarray] = field(default_factory=list)
+    actions: list[np.ndarray] = field(default_factory=list)
+    log_probs: list[float] = field(default_factory=list)
+    rewards: list[float] = field(default_factory=list)
+    dones: list[bool] = field(default_factory=list)
+    values: list[float] = field(default_factory=list)
+
+    def clear(self) -> None:
+        self.observations.clear()
+        self.actions.clear()
+        self.log_probs.clear()
+        self.rewards.clear()
+        self.dones.clear()
+        self.values.clear()
+
+    def __len__(self) -> int:
+        return len(self.rewards)
 
 
 class PPOClient(FeatureExtractionClient):
-    ppo_agent: PPOAgent | None
-
     def __init__(
         self,
         centerline_path: Path,
         simulation_speed: float = 1.0,
-        model_path: Path | None = None,
         deterministic: bool = False,
+        weights_path: Path | None = None,
+        device: str | None = None,
         max_episode_time_ms: int = 45_000,
-        save_every_episodes: int = 10,
-        tensorboard_log_dir: Path | None = None,
-        enable_tensorboard: bool = True,
-        tb_step_log_interval: int = 10,
-    ):
+    ) -> None:
         super().__init__(
-            centerline_path=centerline_path,
-            simulation_speed=simulation_speed,
+            centerline_path=centerline_path, simulation_speed=simulation_speed
         )
-        self.ppo_agent = None
-        self.model_path = model_path
         self.deterministic = deterministic
+        self.weights_path = Path(weights_path) if weights_path is not None else None
+        self.device = (
+            torch.device(device)
+            if device is not None
+            else torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        )
         self.max_episode_time_ms = max_episode_time_ms
-        self.save_every_episodes = save_every_episodes
-        self.enable_tensorboard = enable_tensorboard
-        self.tb_step_log_interval = max(1, int(tb_step_log_interval))
-        self.episode_idx = 0
-        self.total_steps = 0
 
-        self._pending_transition = None
-        self._rollout_obs = []
-        self._rollout_actions = []
-        self._rollout_log_probs = []
-        self._rollout_values = []
-        self._rollout_rewards = []
-        self._rollout_dones = []
-        self._episode_reward = 0.0
-        self._stuck_steps = 0
-        self._max_stuck_steps = 400  # 4 seconds at 10ms step time
-        self._prev_action = None
-        self._steer_flip_deadzone = 0.15
-        self._steer_flip_penalty_weight = 0.2
+        self.gamma = 0.99
+        self.gae_lambda = 0.95
+        self.clip_coef = 0.2
+        self.entropy_coef = 0.092
+        self.value_coef = 0.5
+        self.max_grad_norm = 0.5
+        self.rollout_size = 1024
+        self.update_epochs = 4
+        self.minibatch_size = 64
+        self.learning_rate = 1e-4
+        self.print_every_updates = 1
 
-        if tensorboard_log_dir is None:
-            run_name = datetime.now().strftime("%Y%m%d-%H%M%S")
-            self.tensorboard_log_dir = Path("runs") / f"ppo-{run_name}"
-        else:
-            self.tensorboard_log_dir = tensorboard_log_dir
-
-        self.tb_writer = (
-            SummaryWriter(log_dir=str(self.tensorboard_log_dir))
-            if self.enable_tensorboard
-            else None
+        self.reward_calculator = TrackRewardCalculator()
+        self.rollout = RolloutBatch()
+        self.model = ActorCritic(_feature_dim()).to(self.device)
+        self.optimizer = torch.optim.Adam(
+            self.model.parameters(), lr=self.learning_rate, eps=1e-5
         )
 
-    def _reset_rollout(self):
-        self._pending_transition = None
-        self._rollout_obs = []
-        self._rollout_actions = []
-        self._rollout_log_probs = []
-        self._rollout_values = []
-        self._rollout_rewards = []
-        self._rollout_dones = []
-        self._episode_reward = 0.0
-        self._stuck_steps = 0
-        self._prev_action = None
+        self._pending_obs: np.ndarray | None = None
+        self._pending_action: np.ndarray | None = None
+        self._pending_log_prob: float | None = None
+        self._pending_value: float | None = None
+        self._pending_feat: Any | None = None
+        self._update_count = 0
+        self._episode_return = 0.0
+        self._episode_start_time: float | None = None
+        self._episode_length = 0
+        self._script_start_time = systime.time()
+        self._total_game_time = 0
 
-    def _steer_flip_penalty(
-        self,
-        prev_action: torch.Tensor | None,
-        curr_action: torch.Tensor,
-    ) -> tuple[float, float]:
-        if prev_action is None:
-            return 0.0, 0.0
-
-        prev_steer = float(prev_action[0].item())
-        curr_steer = float(curr_action[0].item())
-
-        # Ignore tiny steering values to avoid penalizing harmless jitter.
-        if (
-            abs(prev_steer) < self._steer_flip_deadzone
-            or abs(curr_steer) < self._steer_flip_deadzone
-        ):
-            return 0.0, 0.0
-
-        if prev_steer * curr_steer < 0.0:
-            flip_intensity = min(abs(prev_steer), abs(curr_steer))
-            return self._steer_flip_penalty_weight * flip_intensity, 1.0
-
-        return 0.0, 0.0
-
-    def _init_agent_if_needed(self, feat: FeatureVector):
-        if self.ppo_agent is not None:
-            return
-
-        obs_dim = int(feat.to_flat_numpy().shape[0])
-        self.ppo_agent = PPOAgent(obs_dim=obs_dim)
-        if self.model_path is not None and self.model_path.exists():
-            self.ppo_agent.load(str(self.model_path))
-
-    def _longitudinal_speed(self, feat: FeatureVector) -> float:
-        """
-        Use the normalized forward component of the local velocity vector.
-        Positive = moving forward, negative = moving backward.
-        """
-        return float(feat.forward_speed_norm)
-
-    def _is_stuck(self, feat: FeatureVector) -> bool:
-        """
-        A car is stuck when it is physically not moving.
-        The normalized threshold is intentionally small so slow cornering does
-        not trip the detector.
-        """
-        return abs(self._longitudinal_speed(feat)) < 0.001
-
-    def _compute_reward(
-        self,
-        prev_feat: FeatureVector,
-        curr_feat: FeatureVector,
-        prev_action: torch.Tensor,
-        done: bool,
-        stuck: bool,
-        timeout: bool,
-    ) -> tuple[float, dict, float, float]:
-
-        # ── BASIC SIGNALS ─────────────────────────────────────────────
-        delta_progress = curr_feat.track_progress - prev_feat.track_progress
-        speed_norm = float(curr_feat.speed_ema_norm)
-
-        steer = float(prev_action[0].item())
-        gas = float(prev_action[1].item())
-
-        throttle = max(0.0, gas)
-        brake = max(0.0, -gas)
-
-        movement_vec = np.asarray(curr_feat.position_delta_local, dtype=float)
-        track_vec = np.asarray(curr_feat.track_direction_local, dtype=float)
-
-        move_norm = float(np.linalg.norm(movement_vec))
-        track_norm = float(np.linalg.norm(track_vec))
-
-        alignment_cos = -1.0
-        if move_norm > 1e-6 and track_norm > 1e-6:
-            alignment_cos = float(
-                np.clip(
-                    np.dot(movement_vec, track_vec) / (move_norm * track_norm),
-                    -1.0,
-                    1.0,
-                )
-            )
-
-        alignment = max(0.0, alignment_cos)
-
-        # ── REWARD COMPONENTS ─────────────────────────────────────────
-        reward = {}
-
-        # 1. Main objective
-        reward["progress"] = 5.0 * delta_progress * alignment
-
-        # 2. Movement encouragement
-        reward["throttle"] = 0.2 * throttle * alignment
-
-        # 3. Speed (small helper)
-        reward["speed"] = 0.1 * speed_norm * alignment
-
-        # 4. Wrong direction penalty
-        reward["wrong_direction"] = -1.0 * max(0.0, -alignment_cos)
-
-        # 5. Stuck penalty
-        reward["stuck"] = -1.5 if speed_norm < 0.05 else 0.0
-
-        # 6. Smoothness
-        reward["steer_penalty"] = -0.02 * (steer**2)
-        reward["brake_penalty"] = -0.02 * (brake**2)
-
-        # ── TERMINAL ──────────────────────────────────────────────────
-        reward["finish"] = 10.0 if (done and self.finished) else 0.0
-        reward["timeout"] = -5.0 if timeout else 0.0
-
-        # ── TOTAL ─────────────────────────────────────────────────────
-        total_reward = float(sum(reward.values())) / 100
-
-        return (
-            total_reward,
-            # reward,  # <-- full breakdown for logging
-            float(max(0.0, -alignment_cos)),  # wrong direction magnitude
-            float(alignment_cos),  # raw alignment
-        )
-
-    def _finalize_pending_transition(
-        self,
-        curr_feat: FeatureVector,
-        done: bool,
-        timeout: bool,
-        stuck: bool,
-    ):
-        if self._pending_transition is None:
-            return
-
-        prev_feat = self._pending_transition["feat"]
-        prev_action = self._pending_transition["action"]
-        reward, direction_penalty, alignment_cos = self._compute_reward(
-            prev_feat,
-            curr_feat,
-            prev_action=prev_action,
-            done=done,
-            timeout=timeout,
-            stuck=stuck,
-        )
-        steer_flip_penalty = float(self._pending_transition["steer_flip_penalty"])
-        reward -= steer_flip_penalty
-
-        self._rollout_obs.append(self._pending_transition["obs"])
-        self._rollout_actions.append(self._pending_transition["action"])
-        self._rollout_log_probs.append(self._pending_transition["log_prob"])
-        self._rollout_values.append(self._pending_transition["value"])
-        self._rollout_rewards.append(reward)
-        self._rollout_dones.append(float(done))
-        self._episode_reward += reward
-
-        if (
-            self.tb_writer is not None
-            and self.total_steps % self.tb_step_log_interval == 0
-        ):
-            self.tb_writer.add_scalar("train/reward_step", reward, self.total_steps)
-            self.tb_writer.add_scalar(
-                "train/track_progress",
-                float(curr_feat.track_progress),
-                self.total_steps,
-            )
-            self.tb_writer.add_scalar(
-                "train/centerline_distance",
-                float(abs(curr_feat.lateral_error_norm)),
-                self.total_steps,
-            )
-            self.tb_writer.add_scalar(
-                "train/progress_delta",
-                float(curr_feat.progress_delta),
-                self.total_steps,
-            )
-            self.tb_writer.add_scalar(
-                "train/acceleration_norm",
-                float(curr_feat.acceleration_norm),
-                self.total_steps,
-            )
-            self.tb_writer.add_scalar(
-                "train/angular_velocity_norm",
-                float(curr_feat.angular_velocity_norm),
-                self.total_steps,
-            )
-            self.tb_writer.add_scalar(
-                "train/steer_flip_penalty",
-                steer_flip_penalty,
-                self.total_steps,
-            )
-            self.tb_writer.add_scalar(
-                "train/steer_flip",
-                float(self._pending_transition["steer_flip"]),
-                self.total_steps,
-            )
-            self.tb_writer.add_scalar(
-                "train/direction_penalty",
-                direction_penalty,
-                self.total_steps,
-            )
-            self.tb_writer.add_scalar(
-                "train/movement_target_alignment_cos",
-                alignment_cos,
-                self.total_steps,
-            )
-            self.tb_writer.add_scalar(
-                "train/stuck_steps",
-                float(self._stuck_steps),
-                self.total_steps,
-            )
-            self.tb_writer.add_scalar(
-                "train/longitudinal_speed",
-                float(self._longitudinal_speed(curr_feat)),
-                self.total_steps,
-            )
-
-        self._pending_transition = None
-
-    def _train_rollout(self):
-        if self.ppo_agent is None or len(self._rollout_rewards) == 0:
-            return None
-
-        obs = torch.stack(self._rollout_obs)
-        actions = torch.stack(self._rollout_actions)
-        old_log_probs = torch.stack(self._rollout_log_probs).view(-1)
-        values = torch.stack(self._rollout_values).view(-1)
-        rewards = torch.tensor(self._rollout_rewards, dtype=torch.float32)
-        dones = torch.tensor(self._rollout_dones, dtype=torch.float32)
-
-        gamma = self.ppo_agent.config.gamma
-        lam = self.ppo_agent.config.gae_lambda
-
-        advantages = torch.zeros_like(rewards)
-        gae = torch.tensor(0.0)
-        next_value = torch.tensor(0.0)
-
-        for t in reversed(range(rewards.shape[0])):
-            mask = 1.0 - dones[t]
-            delta = rewards[t] + gamma * next_value * mask - values[t]
-            gae = delta + gamma * lam * mask * gae
-            advantages[t] = gae
-            next_value = values[t]
-
-        returns = advantages + values
-
-        return self.ppo_agent.ppo_update(
-            obs=obs,
-            actions=actions,
-            old_log_probs=old_log_probs,
-            returns=returns,
-            advantages=advantages,
-        )
-
-    def _end_episode(self, iface: TMInterface, timeout: bool, stuck: bool):
-        episode_len = len(self._rollout_rewards)
-        metrics = self._train_rollout()
-        self.episode_idx += 1
-
-        if metrics is not None:
-            print(
-                f"Episode {self.episode_idx}: reward={self._episode_reward:.3f}, "
-                f"loss={metrics['loss']:.5f}, policy={metrics['policy_loss']:.5f}, "
-                f"value={metrics['value_loss']:.5f}, entropy={metrics['entropy']:.5f}"
-            )
-        else:
-            print(f"Episode {self.episode_idx}: no transitions collected")
-
-        if self.tb_writer is not None:
-            self.tb_writer.add_scalar(
-                "train/episode_reward",
-                float(self._episode_reward),
-                self.episode_idx,
-            )
-            self.tb_writer.add_scalar(
-                "train/episode_length",
-                float(episode_len),
-                self.episode_idx,
-            )
-            if metrics is not None:
-                self.tb_writer.add_scalar(
-                    "train/loss_total",
-                    float(metrics["loss"]),
-                    self.episode_idx,
-                )
-                self.tb_writer.add_scalar(
-                    "train/loss_policy",
-                    float(metrics["policy_loss"]),
-                    self.episode_idx,
-                )
-                self.tb_writer.add_scalar(
-                    "train/loss_value",
-                    float(metrics["value_loss"]),
-                    self.episode_idx,
-                )
-                self.tb_writer.add_scalar(
-                    "train/entropy",
-                    float(metrics["entropy"]),
-                    self.episode_idx,
-                )
-            self.tb_writer.flush()
-
-        if stuck:
-            print("Episode terminated by stuck detection")
-        elif timeout:
-            print("Episode terminated by timeout")
-        elif self.finished:
-            print("Episode finished")
-
-        if (
-            self.ppo_agent is not None
-            and self.model_path is not None
-            and self.episode_idx % self.save_every_episodes == 0
-        ):
-            self.ppo_agent.save(str(self.model_path))
-            print(f"Saved PPO checkpoint to {self.model_path}")
-
-        self._reset_rollout()
-        self.on_registered(iface)
-
-    def on_deregistered(self, iface):
-        if self.tb_writer is not None:
-            self.tb_writer.flush()
-            self.tb_writer.close()
-        print("Client deregistered")
+        if self.weights_path is not None and self.weights_path.exists():
+            self._load_weights(self.weights_path)
 
     def on_registered(self, iface: TMInterface) -> None:
         super().on_registered(iface)
-        self._pending_transition = None
+        self.reward_calculator.reset()
+        self._pending_obs = None
+        self._pending_action = None
+        self._pending_log_prob = None
+        self._pending_value = None
+        self._pending_feat = None
+        self._episode_return = 0.0
+        self._episode_length = 0
+        self._episode_start_time = systime.time()
+
+    def on_deregistered(self, iface):
+        if self.weights_path is not None:
+            self._save_weights(self.weights_path)
+        super().on_deregistered(iface)
+
+    def _feature_to_obs(self, feat: FeatureVector) -> np.ndarray:
+        return feat.to_flat_numpy(dtype=np.float32)
+
+    def _obs_to_tensor(self, obs: np.ndarray) -> torch.Tensor:
+        return torch.from_numpy(obs).to(self.device).unsqueeze(0)
+
+    def _sample_action(self, obs: np.ndarray) -> tuple[np.ndarray, float, float]:
+        obs_tensor = self._obs_to_tensor(obs)
+        with torch.no_grad():
+            action_tensor, log_prob_tensor, _, value_tensor = (
+                self.model.get_action_and_value(
+                    obs_tensor,
+                    deterministic=self.deterministic,
+                )
+            )
+        action = action_tensor.squeeze(0).cpu().numpy().astype(np.float32)
+        log_prob = float(log_prob_tensor.item())
+        value = float(value_tensor.item())
+        return action, log_prob, value
+
+    def _append_transition(
+        self,
+        obs: np.ndarray,
+        action: np.ndarray,
+        log_prob: float,
+        reward: float,
+        done: bool,
+        value: float,
+    ) -> None:
+        self.rollout.observations.append(obs)
+        self.rollout.actions.append(action)
+        self.rollout.log_probs.append(log_prob)
+        self.rollout.rewards.append(reward)
+        self.rollout.dones.append(done)
+        self.rollout.values.append(value)
+
+    def _maybe_train(self, force: bool = False) -> None:
+        if not force and len(self.rollout) < self.rollout_size:
+            return
+        if force and len(self.rollout) < 8:
+            return
+
+        obs = torch.as_tensor(
+            np.asarray(self.rollout.observations),
+            dtype=torch.float32,
+            device=self.device,
+        )
+        actions = torch.as_tensor(
+            np.asarray(self.rollout.actions), dtype=torch.float32, device=self.device
+        )
+        old_log_probs = torch.as_tensor(
+            np.asarray(self.rollout.log_probs), dtype=torch.float32, device=self.device
+        )
+        rewards = torch.as_tensor(
+            np.asarray(self.rollout.rewards), dtype=torch.float32, device=self.device
+        )
+        dones = torch.as_tensor(
+            np.asarray(self.rollout.dones), dtype=torch.float32, device=self.device
+        )
+        values = torch.as_tensor(
+            np.asarray(self.rollout.values), dtype=torch.float32, device=self.device
+        )
+
+        with torch.no_grad():
+            last_value = torch.tensor(0.0, device=self.device)
+            if self._pending_obs is not None and not bool(self.finished):
+                last_value = self.model.get_value(
+                    self._obs_to_tensor(self._pending_obs)
+                ).squeeze(0)
+
+            advantages = torch.zeros_like(rewards)
+            last_gae = 0.0
+            for step in reversed(range(len(rewards))):
+                next_non_terminal = 1.0 - dones[step]
+                next_value = (
+                    last_value if step == len(rewards) - 1 else values[step + 1]
+                )
+                delta = (
+                    rewards[step]
+                    + self.gamma * next_value * next_non_terminal
+                    - values[step]
+                )
+                last_gae = (
+                    delta + self.gamma * self.gae_lambda * next_non_terminal * last_gae
+                )
+                advantages[step] = last_gae
+            returns = advantages + values
+
+        batch_size = len(rewards)
+        indices = torch.randperm(batch_size, device=self.device)
+        policy_losses = []
+        value_losses = []
+        entropy_losses = []
+        approx_kls = []
+        clip_fracs = []
+
+        for _ in range(self.update_epochs):
+            for start in range(0, batch_size, self.minibatch_size):
+                end = start + self.minibatch_size
+                mb_inds = indices[start:end]
+
+                _, new_log_prob, entropy, new_value = self.model.get_action_and_value(
+                    obs[mb_inds],
+                    actions[mb_inds],
+                    deterministic=False,
+                )
+
+                log_ratio = new_log_prob - old_log_probs[mb_inds]
+                ratio = log_ratio.exp()
+                mb_advantages = advantages[mb_inds]
+                mb_advantages = (mb_advantages - mb_advantages.mean()) / (
+                    mb_advantages.std(unbiased=False) + 1e-8
+                )
+
+                pg_loss_1 = -mb_advantages * ratio
+                pg_loss_2 = -mb_advantages * torch.clamp(
+                    ratio, 1 - self.clip_coef, 1 + self.clip_coef
+                )
+                policy_loss = torch.max(pg_loss_1, pg_loss_2).mean()
+
+                new_value = new_value.view(-1)
+                value_loss = 0.5 * (returns[mb_inds] - new_value).pow(2).mean()
+                entropy_loss = entropy.mean()
+
+                loss = (
+                    policy_loss
+                    - self.entropy_coef * entropy_loss
+                    + self.value_coef * value_loss
+                )
+
+                self.optimizer.zero_grad()
+                loss.backward()
+                nn.utils.clip_grad_norm_(self.model.parameters(), self.max_grad_norm)
+                self.optimizer.step()
+
+                approx_kl = (old_log_probs[mb_inds] - new_log_prob).mean().abs().item()
+                clip_frac = ((ratio - 1.0).abs() > self.clip_coef).float().mean().item()
+
+                policy_losses.append(float(policy_loss.item()))
+                value_losses.append(float(value_loss.item()))
+                entropy_losses.append(float(entropy_loss.item()))
+                approx_kls.append(float(approx_kl))
+                clip_fracs.append(float(clip_frac))
+
+        explained_variance = self._explained_variance(returns, values)
+        self._update_count += 1
+
+        if self.weights_path is not None:
+            self._save_weights(self.weights_path)
+
+        if self._update_count % self.print_every_updates == 0:
+            print(
+                "PPO update "
+                f"{self._update_count}: "
+                f"loss_pi={np.mean(policy_losses):.4f}, "
+                f"loss_v={np.mean(value_losses):.4f}, "
+                f"entropy={np.mean(entropy_losses):.4f}, "
+                f"kl={np.mean(approx_kls):.4f}, "
+                f"clipfrac={np.mean(clip_fracs):.4f}, "
+                f"explained_var={explained_variance:.4f}, "
+                f"episode_return={self._episode_return:.2f}, "
+                f"episode_length={self._episode_length}"
+            )
+
+        self.rollout.clear()
+
+    @staticmethod
+    def _explained_variance(returns: torch.Tensor, values: torch.Tensor) -> float:
+        variance_returns = torch.var(returns, unbiased=False)
+        if variance_returns.item() == 0.0:
+            return 0.0
+        return float(
+            1.0 - torch.var(returns - values, unbiased=False) / variance_returns
+        )
+
+    def _save_weights(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        torch.save(
+            {
+                "model_state_dict": self.model.state_dict(),
+                "optimizer_state_dict": self.optimizer.state_dict(),
+                "update_count": self._update_count,
+            },
+            path,
+        )
+
+    def _load_weights(self, path: Path) -> None:
+        checkpoint = torch.load(path, map_location=self.device)
+        self.model.load_state_dict(checkpoint["model_state_dict"])
+        if "optimizer_state_dict" in checkpoint:
+            self.optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
+        self._update_count = int(checkpoint.get("update_count", 0))
+        print(f"Loaded PPO weights from {path}")
 
     def on_run_step(self, iface: TMInterface, time: int) -> None:
         super().on_run_step(iface, time)
-
-        if time < 0:
+        if self.finished:
             return
-
-        if self.last_feat is None:
+        if time < 0 or self.last_feat is None:
             iface.set_input_state(
                 accelerate=True,
-                steer=0,
                 sim_clear_buffer=True,
             )
             return
 
-        self._init_agent_if_needed(self.last_feat)
-
         state = iface.get_simulation_state()
-
-        # ── Stuck detection (geometry-based, no dependency on broken speed) ───
-        # Count steps where the car is physically stationary. Reset as soon as
-        # it moves. This replaces the old speed + delta_progress heuristic.
-        if self._is_stuck(self.last_feat):
-            self._stuck_steps += 1
-        else:
-            self._stuck_steps = 0
-
-        stuck = self._stuck_steps >= self._max_stuck_steps
-
-        # ── Termination: keep stuck and timeout as separate flags ─────────────
-        # Previously: timeout = race_time > max OR stuck, which folded stuck into
-        # the timeout penalty. Now they are distinct so reward accounting is clean.
-        timed_out = state.race_time > self.max_episode_time_ms
-        done = self.finished or timed_out
-
-        self._finalize_pending_transition(
-            curr_feat=self.last_feat,
-            done=done,
-            timeout=timed_out,
-            stuck=stuck,
+        current_feat = self.last_feat
+        current_obs = self._feature_to_obs(current_feat)
+        is_finished = bool(self.finished and state.race_time == self.finish_time)
+        is_timed_out = bool(
+            state.race_time >= self.max_episode_time_ms and not is_finished
         )
 
-        if done:
-            self._end_episode(iface, timeout=timed_out, stuck=stuck)
+        if (
+            self._pending_obs is not None
+            and self._pending_action is not None
+            and self._pending_log_prob is not None
+            and self._pending_value is not None
+            and self._pending_feat is not None
+        ):
+            action_state = InputState(
+                gas=float(self._pending_action[0]), steer=float(self._pending_action[1])
+            )
+            reward = self.reward_calculator.calculate(
+                previous_feat=self._pending_feat,
+                current_feat=current_feat,
+                action=action_state,
+                current_time_ms=state.race_time,
+                done=is_finished,
+            )
+            self._episode_return += reward
+            self._episode_length += 1
+            self._append_transition(
+                obs=self._pending_obs,
+                action=self._pending_action,
+                log_prob=self._pending_log_prob,
+                reward=reward,
+                done=is_finished or is_timed_out,
+                value=self._pending_value,
+            )
+
+        if is_finished or is_timed_out:
+            self._maybe_train(force=True)
+
+            if is_finished:
+                self._total_game_time += state.race_time
+                elapsed_real_time = systime.time() - self._script_start_time
+                print(
+                    f"Episode finished: total_game_time={self._total_game_time}ms, total_real_time={elapsed_real_time:.2f}s, "
+                    f"return={self._episode_return:.2f}, length={self._episode_length}"
+                )
+            self.on_registered(iface)
             return
 
-        (
-            input_state,
-            obs,
-            action,
-            log_prob,
-            value,
-        ) = self.ppo_agent.act_from_feature(
-            self.last_feat,
-            deterministic=self.deterministic,
-            with_grad=False,
-        )
-        steer_flip_penalty, steer_flip = self._steer_flip_penalty(
-            self._prev_action,
-            action,
-        )
+        action, log_prob, value = self._sample_action(current_obs)
+        self._pending_obs = current_obs
+        self._pending_action = action
+        self._pending_log_prob = log_prob
+        self._pending_value = value
+        self._pending_feat = current_feat
 
         iface.set_input_state(
-            **input_state.to_tm_input(),
+            **InputState(
+                gas=float(action[0]), steer=round(action[1])
+            ).to_binary_tm_input(),
             sim_clear_buffer=True,
         )
-
-        self._pending_transition = {
-            "obs": obs,
-            "action": action,
-            "log_prob": log_prob,
-            "value": value,
-            "feat": self.last_feat,
-            "steer_flip_penalty": steer_flip_penalty,
-            "steer_flip": steer_flip,
-        }
-        self._prev_action = action.detach().clone()
-        self.total_steps += 1

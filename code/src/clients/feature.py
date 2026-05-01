@@ -31,7 +31,7 @@ class FeatureExtractionClient(BaseClient):
             dtype=float
         )
         self._last_nearest_idx = None
-        self._local_search_radius = 128
+        self._local_search_radius = 256  # Expanded from 128 to reduce global fallback frequency
         self.last_feat = None
         self.distance_travelled = 0.0
         self.speed_ema_norm = 0.0
@@ -39,6 +39,15 @@ class FeatureExtractionClient(BaseClient):
         self._prev_speed_norm = 0.0
         self._prev_yaw: float | None = None
         self._prev_track_progress = 0.0
+        # Lookahead caching: store last computed distances to avoid recomputation
+        self._cached_centerline_distance = None
+        self._cached_basis = None
+        self._cached_projected_center = None
+        self._cached_track_direction = None
+        self._cached_future_5m = None
+        self._cached_future_15m = None
+        self._cached_future_30m = None
+        self._cache_valid_for_idx = None
 
     def on_deregistered(self, iface):
         print("Client deregistered")
@@ -188,15 +197,17 @@ class FeatureExtractionClient(BaseClient):
             dists = np.linalg.norm(self._center_positions - curr_pos, axis=1)
             return int(np.argmin(dists))
 
+        # Try with expanded local search radius first before global fallback
         left = max(0, self._last_nearest_idx - self._local_search_radius)
         right = min(n, self._last_nearest_idx + self._local_search_radius + 1)
         local_positions = self._center_positions[left:right]
         local_dists = np.linalg.norm(local_positions - curr_pos, axis=1)
         local_best_offset = int(np.argmin(local_dists))
         local_best_idx = left + local_best_offset
+        local_best_dist = float(local_dists[local_best_offset])
 
-        # If local result looks suspiciously far, recover with a global search.
-        if float(local_dists[local_best_offset]) > 30.0:
+        # Only fall back to global search if local result is very far away
+        if local_best_dist > 50.0:
             dists = np.linalg.norm(self._center_positions - curr_pos, axis=1)
             return int(np.argmin(dists))
 
@@ -260,36 +271,59 @@ class FeatureExtractionClient(BaseClient):
         )
         lateral_error_norm = float(to_centerline_local[1])
 
-        track_direction_local = self._track_direction_local(
-            basis=basis,
-            projected_center=projected_center,
-            centerline_distance=centerline_distance,
-            lookahead=1.0,
+        # Check if cached lookahead values are still valid for current position
+        use_cache = (
+            self._cache_valid_for_idx == min_idx
+            and self._cached_centerline_distance is not None
         )
+
+        if use_cache:
+            # Reuse cached computations for expensive lookahead calculations
+            track_direction_local = self._cached_track_direction
+            future_direction_5m_local = self._cached_future_5m
+            future_direction_15m_local = self._cached_future_15m
+            future_direction_30m_local = self._cached_future_30m
+        else:
+            # Compute lookahead directions (expensive operations)
+            track_direction_local = self._track_direction_local(
+                basis=basis,
+                projected_center=projected_center,
+                centerline_distance=centerline_distance,
+                lookahead=1.0,
+            )
+            future_direction_5m_local = self._track_direction_local(
+                basis=basis,
+                projected_center=projected_center,
+                centerline_distance=centerline_distance,
+                lookahead=_FUTURE_LOOKAHEADS[0],
+            )
+            future_direction_15m_local = self._track_direction_local(
+                basis=basis,
+                projected_center=projected_center,
+                centerline_distance=centerline_distance,
+                lookahead=_FUTURE_LOOKAHEADS[1],
+            )
+            future_direction_30m_local = self._track_direction_local(
+                basis=basis,
+                projected_center=projected_center,
+                centerline_distance=centerline_distance,
+                lookahead=_FUTURE_LOOKAHEADS[2],
+            )
+            # Cache for next iteration if we're still near the same waypoint
+            self._cached_centerline_distance = centerline_distance
+            self._cached_basis = basis
+            self._cached_projected_center = projected_center
+            self._cached_track_direction = track_direction_local
+            self._cached_future_5m = future_direction_5m_local
+            self._cached_future_15m = future_direction_15m_local
+            self._cached_future_30m = future_direction_30m_local
+            self._cache_valid_for_idx = min_idx
+
         heading_error_norm = float(
             self._wrap_angle(
                 np.arctan2(track_direction_local[1], track_direction_local[0])
             )
             / np.pi
-        )
-
-        future_direction_5m_local = self._track_direction_local(
-            basis=basis,
-            projected_center=projected_center,
-            centerline_distance=centerline_distance,
-            lookahead=_FUTURE_LOOKAHEADS[0],
-        )
-        future_direction_15m_local = self._track_direction_local(
-            basis=basis,
-            projected_center=projected_center,
-            centerline_distance=centerline_distance,
-            lookahead=_FUTURE_LOOKAHEADS[1],
-        )
-        future_direction_30m_local = self._track_direction_local(
-            basis=basis,
-            projected_center=projected_center,
-            centerline_distance=centerline_distance,
-            lookahead=_FUTURE_LOOKAHEADS[2],
         )
 
         dt_seconds = 0.0
