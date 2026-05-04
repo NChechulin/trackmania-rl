@@ -129,16 +129,20 @@ class PPOClient(FeatureExtractionClient):
         )
         self.max_episode_time_ms = max_episode_time_ms
 
-        self.gamma = 0.99
-        self.gae_lambda = 0.95
-        self.clip_coef = 0.2
-        self.entropy_coef = 0.092
+        self.gamma = 0.995
+        self.gae_lambda = 0.97
+
+        self.clip_coef = 0.3              # was too tight
+        self.entropy_coef = 0.01          # 🔥 MASSIVE FIX (was 0.092!!)
         self.value_coef = 0.5
+
         self.max_grad_norm = 0.5
-        self.rollout_size = 1024
-        self.update_epochs = 4
-        self.minibatch_size = 64
-        self.learning_rate = 1e-4
+
+        self.rollout_size = 4096          # more stable gradients
+        self.update_epochs = 10           # more learning per batch
+        self.minibatch_size = 256         # better gradient signal
+
+        self.learning_rate = 3e-4         # was too low for PPO
         self.print_every_updates = 1
 
         self.reward_calculator = TrackRewardCalculator()

@@ -45,6 +45,10 @@ class FeatureVector:
     future_direction_5m_local: Vec3D
     future_direction_15m_local: Vec3D
     future_direction_30m_local: Vec3D
+    # road-related features
+    wall_cosine: float
+    distance_to_wall_1: float
+    distance_to_wall_2: float
 
     def to_flat_dict(self) -> dict:
         out = {}

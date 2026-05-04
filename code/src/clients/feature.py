@@ -4,12 +4,13 @@ from feature import FeatureVector
 from pathlib import Path
 import numpy as np
 import pandas as pd
-
+from clients.road import Road, RoadBlock
 
 _SPEED_SCALE = 300.0
 _POSITION_DELTA_SCALE = 5.0
 _CENTERLINE_DISTANCE_SCALE = 25.0
 _FUTURE_LOOKAHEADS = (5.0, 15.0, 30.0)
+_WALL_DISTANCE_SCALE = 16.0
 
 
 def distance(a, b) -> float:
@@ -31,7 +32,9 @@ class FeatureExtractionClient(BaseClient):
             dtype=float
         )
         self._last_nearest_idx = None
-        self._local_search_radius = 256  # Expanded from 128 to reduce global fallback frequency
+        self._local_search_radius = (
+            256  # Expanded from 128 to reduce global fallback frequency
+        )
         self.last_feat = None
         self.distance_travelled = 0.0
         self.speed_ema_norm = 0.0
@@ -48,6 +51,22 @@ class FeatureExtractionClient(BaseClient):
         self._cached_future_15m = None
         self._cached_future_30m = None
         self._cache_valid_for_idx = None
+        # attempt to load track blocks for wall features
+        try:
+            from pygbx import Gbx, GbxType
+
+            g = Gbx(
+                r"C:\Program Files (x86)\TmNationsForever\GameData\Tracks\Campaigns\Nations\Green\B02-Race.Challenge.Gbx"
+            )
+            challenge = g.get_class_by_id(GbxType.CHALLENGE)
+            blocks = []
+            for block in challenge.blocks:
+                if "Road" in block.name:
+                # if "Sculpt" not in block.name:
+                    blocks.append(RoadBlock.from_block(block))
+            self._road = Road(blocks)
+        except Exception:
+            self._road = None
 
     def on_deregistered(self, iface):
         print("Client deregistered")
@@ -184,7 +203,9 @@ class FeatureExtractionClient(BaseClient):
         lookahead: float,
     ) -> np.ndarray:
         future_point = self._sample_centerline_position(centerline_distance + lookahead)
-        direction_world = self._normalize_vector(future_point - projected_center, basis[0])
+        direction_world = self._normalize_vector(
+            future_point - projected_center, basis[0]
+        )
         direction_local = self._world_to_local(direction_world, basis)
         return self._normalize_vector(direction_local, np.array([1.0, 0.0, 0.0]))
 
@@ -359,7 +380,56 @@ class FeatureExtractionClient(BaseClient):
             future_direction_5m_local=future_direction_5m_local,
             future_direction_15m_local=future_direction_15m_local,
             future_direction_30m_local=future_direction_30m_local,
+            # default wall features
+            wall_cosine=0.0,
+            distance_to_wall_1=0.0,
+            distance_to_wall_2=0.0,
         )
+
+        # compute wall features if road data available
+        wall_cosine = 0.0
+        d1 = 0.0
+        d2 = 0.0
+        if self._road is not None:
+            try:
+                block = self._road.get_current_block(*curr_pos)
+                if block:
+                    wall1, wall2 = block.get_wall_vecs()
+                    car_vec = np.array(
+                        [
+                            np.cos(float(orientation[0])),
+                            0.0,
+                            np.sin(float(orientation[0])),
+                        ]
+                    )
+                    wall_cosine = max(
+                        abs(np.dot(car_vec, wall1)), abs(np.dot(car_vec, wall2))
+                    )
+
+                    half_extent = 16.0
+                    proj = curr_pos - block.position_xyz
+                    d1 = abs(half_extent - np.dot(proj, wall1)) / _WALL_DISTANCE_SCALE
+                    d2 = abs(half_extent - np.dot(proj, wall2)) / _WALL_DISTANCE_SCALE
+
+                    if time % 5000 == 0:
+                        # next_centerline = self.__track_centerline.iloc[next_idx + 1]
+                        print(block)
+                        p = block.position_xyz + np.array([0.0, 5.0, 0.0])
+                        p[1] = max(p[1], state.position[1] + 1.0)
+
+                        state.position = p
+                        iface.rewind_to_state(state)
+                        # print(f"Wall cosine: {wall_cosine:.4f}")
+                        # print("Distance to block center:", (curr_pos - block.position_xyz).round(2))
+
+            except Exception:
+                pass
+
+        # update last_feat with computed wall features
+        if self.last_feat is not None:
+            self.last_feat.wall_cosine = float(wall_cosine)
+            self.last_feat.distance_to_wall_1 = float(d1)
+            self.last_feat.distance_to_wall_2 = float(d2)
 
         self.__prev_pos = curr_pos.copy()
         self._prev_time = time

@@ -1,6 +1,7 @@
 from .record import RecordClient
 from .replay import ReplayClient
 from .genetic import GeneticClient
+from .ddpg import DDPGClient
 from .ppo import PPOClient
 from .feature import FeatureExtractionClient
 from .reward import TrackRewardCalculator
@@ -8,6 +9,7 @@ from .reward import TrackRewardCalculator
 __all__ = [
     "ReplayClient",
     "RecordClient",
+    "DDPGClient",
     "PPOClient",
     "FeatureExtractionClient",
     "GeneticClient",

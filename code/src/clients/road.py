@@ -3,68 +3,8 @@ from .base import BaseClient
 from pickle import load
 import numpy as np
 
-from dataclasses import dataclass
-
-Vec3D = np.ndarray
-
-BLOCK_SIZE = np.array([32, 8, 32])
-
-
-@dataclass
-class RoadBlock:
-    name: str
-    rotation: int
-    position_grid: Vec3D
-    position_xyz: Vec3D
-
-    def __init__(self, name: str, rotation: int, position_grid: Vec3D):
-        self.name = name
-        self.rotation = rotation
-        self.position_grid = position_grid
-        self.position_xyz = position_grid * BLOCK_SIZE + np.array(
-            [16, 0, 16]
-        )  # get center of block
-
-    @classmethod
-    def from_block(cls, block):
-        name = block.name
-        rotation = block.rotation
-        position_grid = np.array(
-            [block.position[0], block.position[1], block.position[2]]
-        )
-        return cls(name, rotation, position_grid)
-
-    def get_wall_vecs(self) -> tuple[Vec3D, Vec3D]:
-        # returns two vectors representing the walls of the block, based on its rotation
-        if self.rotation % 2 == 0:
-            # walls along x-axis
-            wall1 = np.array([1, 0, 0])
-            wall2 = np.array([-1, 0, 0])
-        else:
-            # walls along z-axis
-            wall1 = np.array([0, 0, 1])
-            wall2 = np.array([0, 0, -1])
-        return wall1, wall2
-
-
-@dataclass
-class Road:
-    blocks: list[RoadBlock]
-
-    def __init__(self, blocks: list[RoadBlock]):
-        self.blocks = blocks
-
-    def get_current_block(self, x: float, _y: float, z: float) -> Vec3D:
-        pos = np.array([x, 0, z])
-        dists = []
-        for block in self.blocks:
-            blockpos = block.position_xyz
-            blockpos[1] = 0
-
-            dist = np.linalg.norm(blockpos - pos)
-            dists.append((dist, block))
-        dists.sort(key=lambda x: x[0])
-        return dists[0][1] if dists else None
+# re-export Road types from the dedicated module
+from .road_types import Road, RoadBlock
 
 
 class RoadClient(BaseClient):

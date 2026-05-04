@@ -8,17 +8,17 @@ from state import InputState
 
 @dataclass(slots=True)
 class RewardConfig:
-    progress_scale: float = 500.0
+    progress_scale: float = 5000.0
     slow_progress_scale: float = 1.0
     regression_penalty_scale: float = 0.5
     speed_scale: float = 0.1
     lateral_error_scale: float = 0.05
-    heading_error_scale: float = 0.05
+    heading_error_scale: float = 0.5
     off_track_deadzone: float = 1.0
     off_track_penalty_scale: float = 0.1
     gas_reward_scale: float = 0.05
-    brake_penalty_scale: float = 0.08
-    slow_brake_speed_threshold: float = 0.08
+    brake_penalty_scale: float = 0.15
+    slow_brake_speed_threshold: float = 0.15
     slow_brake_penalty_scale: float = 0.05
     stuck_speed_threshold: float = 0.04
     stuck_progress_threshold: float = 1e-5
@@ -27,6 +27,8 @@ class RewardConfig:
     stuck_penalty_cap: float = 0.5
     steer_flip_deadzone: float = 0.15
     steer_flip_penalty: float = 0.1
+    alignment_bonus_scale: float = 0.05
+    off_track_penalty_scale: float = 0.1
     terminal_bonus: float = 10.0
 
 
@@ -69,6 +71,10 @@ class TrackRewardCalculator:
         reward += self.config.speed_scale * float(current_feat.forward_speed_norm)
         reward -= self.config.lateral_error_scale * abs(float(current_feat.lateral_error_norm))
         reward -= self.config.heading_error_scale * abs(float(current_feat.heading_error_norm))
+
+        reward += self.config.alignment_bonus_scale * float(current_feat.wall_cosine)
+
+        reward -= self.config.off_track_penalty_scale * abs(min(current_feat.distance_to_wall_1, current_feat.distance_to_wall_2) - 0.5)
 
         # Penalize driving too far from centerline (beyond deadzone in meters)
         # lateral_error_norm is normalized by 25.0, so multiply by 25 to get meters
