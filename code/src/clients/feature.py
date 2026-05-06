@@ -21,7 +21,9 @@ class FeatureExtractionClient(BaseClient):
     __prev_pos: np.ndarray | None
     __track_centerline: pd.DataFrame
 
-    def __init__(self, centerline_path: Path, simulation_speed: float = 1.0):
+    def __init__(
+        self, centerline_path: Path, track_path: Path, simulation_speed: float = 1.0
+    ):
         super().__init__(simulation_speed=simulation_speed)
         self.__track_centerline = pd.read_pickle(centerline_path)
         self.__prev_pos = None
@@ -55,17 +57,18 @@ class FeatureExtractionClient(BaseClient):
         try:
             from pygbx import Gbx, GbxType
 
-            g = Gbx(
-                r"C:\Program Files (x86)\TmNationsForever\GameData\Tracks\Campaigns\Nations\Green\B02-Race.Challenge.Gbx"
-            )
+            g = Gbx(str(track_path))
             challenge = g.get_class_by_id(GbxType.CHALLENGE)
             blocks = []
             for block in challenge.blocks:
                 if "Road" in block.name:
-                # if "Sculpt" not in block.name:
-                    blocks.append(RoadBlock.from_block(block))
+                    # if "Sculpt" not in block.name:
+                    blocks.append(RoadBlock.from_gbx_block(block))
             self._road = Road(blocks)
-        except Exception:
+            self._road.patch_enter_directions()
+
+        except Exception as e:
+            print(f"Failed to load track blocks for road features: {e}")
             self._road = None
 
     def on_deregistered(self, iface):
@@ -362,6 +365,19 @@ class FeatureExtractionClient(BaseClient):
 
         self.speed_ema_norm = 0.99 * self.speed_ema_norm + 0.01 * speed_norm
 
+        distance_to_left_wall = 0.0
+        distance_to_right_wall = 0.0
+        if self._road is not None:
+            try:
+                block = self._road.get_current_block(*curr_pos)
+                if block:
+                    distance_to_left_wall, distance_to_right_wall = (
+                        block.get_lateral_distance_to_walls(*curr_pos)
+                    )
+
+            except Exception:
+                pass
+
         self.last_feat = FeatureVector(
             speed_norm=speed_norm,
             speed_ema_norm=self.speed_ema_norm,
@@ -381,55 +397,19 @@ class FeatureExtractionClient(BaseClient):
             future_direction_15m_local=future_direction_15m_local,
             future_direction_30m_local=future_direction_30m_local,
             # default wall features
-            wall_cosine=0.0,
-            distance_to_wall_1=0.0,
-            distance_to_wall_2=0.0,
+            distance_to_left_wall=distance_to_left_wall / _WALL_DISTANCE_SCALE,
+            distance_to_right_wall=distance_to_right_wall / _WALL_DISTANCE_SCALE,
         )
 
         # compute wall features if road data available
-        wall_cosine = 0.0
-        d1 = 0.0
-        d2 = 0.0
-        if self._road is not None:
-            try:
-                block = self._road.get_current_block(*curr_pos)
-                if block:
-                    wall1, wall2 = block.get_wall_vecs()
-                    car_vec = np.array(
-                        [
-                            np.cos(float(orientation[0])),
-                            0.0,
-                            np.sin(float(orientation[0])),
-                        ]
-                    )
-                    wall_cosine = max(
-                        abs(np.dot(car_vec, wall1)), abs(np.dot(car_vec, wall2))
-                    )
 
-                    half_extent = 16.0
-                    proj = curr_pos - block.position_xyz
-                    d1 = abs(half_extent - np.dot(proj, wall1)) / _WALL_DISTANCE_SCALE
-                    d2 = abs(half_extent - np.dot(proj, wall2)) / _WALL_DISTANCE_SCALE
-
-                    if time % 5000 == 0:
-                        # next_centerline = self.__track_centerline.iloc[next_idx + 1]
-                        print(block)
-                        p = block.position_xyz + np.array([0.0, 5.0, 0.0])
-                        p[1] = max(p[1], state.position[1] + 1.0)
-
-                        state.position = p
-                        iface.rewind_to_state(state)
-                        # print(f"Wall cosine: {wall_cosine:.4f}")
-                        # print("Distance to block center:", (curr_pos - block.position_xyz).round(2))
-
-            except Exception:
-                pass
-
-        # update last_feat with computed wall features
-        if self.last_feat is not None:
-            self.last_feat.wall_cosine = float(wall_cosine)
-            self.last_feat.distance_to_wall_1 = float(d1)
-            self.last_feat.distance_to_wall_2 = float(d2)
+        # if time % 500 == 0:
+        #     current_block = self._road.get_current_block(*curr_pos)
+        #     if not current_block:
+        #         current_block = self._road.get_closest_block(*curr_pos)
+        #     print(f"Time: {time}\t{current_block}")
+        #     distances = current_block.get_lateral_distance_to_walls(*curr_pos)
+        #     print(f"Distances to walls: left: {distances[0]}\tright: {distances[1]}")
 
         self.__prev_pos = curr_pos.copy()
         self._prev_time = time

@@ -26,7 +26,9 @@ _VECTOR_FIELDS = {
 
 
 def _feature_dim() -> int:
-    return sum(3 if field.name in _VECTOR_FIELDS else 1 for field in fields(FeatureVector))
+    return sum(
+        3 if field.name in _VECTOR_FIELDS else 1 for field in fields(FeatureVector)
+    )
 
 
 class ReplayBuffer:
@@ -65,7 +67,9 @@ class ReplayBuffer:
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         indices = np.random.randint(0, self.size, size=batch_size)
         observations = torch.as_tensor(self.observations[indices], device=device)
-        next_observations = torch.as_tensor(self.next_observations[indices], device=device)
+        next_observations = torch.as_tensor(
+            self.next_observations[indices], device=device
+        )
         actions = torch.as_tensor(self.actions[indices], device=device)
         rewards = torch.as_tensor(self.rewards[indices], device=device)
         dones = torch.as_tensor(self.dones[indices], device=device)
@@ -106,6 +110,7 @@ class DDPGClient(FeatureExtractionClient):
     def __init__(
         self,
         centerline_path: Path,
+        track_path: Path,
         simulation_speed: float = 1.0,
         deterministic: bool = False,
         weights_path: Path | None = None,
@@ -114,6 +119,7 @@ class DDPGClient(FeatureExtractionClient):
     ) -> None:
         super().__init__(
             centerline_path=centerline_path,
+            track_path=track_path,
             simulation_speed=simulation_speed,
         )
         self.deterministic = deterministic
@@ -150,7 +156,9 @@ class DDPGClient(FeatureExtractionClient):
         self.target_actor.load_state_dict(self.actor.state_dict())
         self.qf_target.load_state_dict(self.qf.state_dict())
 
-        self.actor_optimizer = torch.optim.Adam(self.actor.parameters(), lr=self.learning_rate)
+        self.actor_optimizer = torch.optim.Adam(
+            self.actor.parameters(), lr=self.learning_rate
+        )
         self.q_optimizer = torch.optim.Adam(self.qf.parameters(), lr=self.learning_rate)
 
         self._pending_obs: np.ndarray | None = None
@@ -204,14 +212,18 @@ class DDPGClient(FeatureExtractionClient):
         return np.clip(action, -1.0, 1.0).astype(np.float32)
 
     def _train_step(self) -> None:
-        observations, next_observations, actions, rewards, dones = self.replay_buffer.sample(
-            self.batch_size,
-            self.device,
+        observations, next_observations, actions, rewards, dones = (
+            self.replay_buffer.sample(
+                self.batch_size,
+                self.device,
+            )
         )
 
         with torch.no_grad():
             next_state_actions = self.target_actor(next_observations)
-            qf_next_target = self.qf_target(next_observations, next_state_actions).view(-1)
+            qf_next_target = self.qf_target(next_observations, next_state_actions).view(
+                -1
+            )
             next_q_value = rewards + (1.0 - dones) * self.gamma * qf_next_target
 
         qf_values = self.qf(observations, actions).view(-1)
@@ -232,17 +244,27 @@ class DDPGClient(FeatureExtractionClient):
             actor_loss_value = float(actor_loss.item())
             self._last_actor_loss = actor_loss_value
 
-            for param, target_param in zip(self.actor.parameters(), self.target_actor.parameters()):
-                target_param.data.copy_(self.tau * param.data + (1.0 - self.tau) * target_param.data)
-            for param, target_param in zip(self.qf.parameters(), self.qf_target.parameters()):
-                target_param.data.copy_(self.tau * param.data + (1.0 - self.tau) * target_param.data)
+            for param, target_param in zip(
+                self.actor.parameters(), self.target_actor.parameters()
+            ):
+                target_param.data.copy_(
+                    self.tau * param.data + (1.0 - self.tau) * target_param.data
+                )
+            for param, target_param in zip(
+                self.qf.parameters(), self.qf_target.parameters()
+            ):
+                target_param.data.copy_(
+                    self.tau * param.data + (1.0 - self.tau) * target_param.data
+                )
 
         self._update_count += 1
         if self.weights_path is not None and self._update_count % 500 == 0:
             self._save_weights(self.weights_path)
 
         if self._update_count % self.print_every_updates == 0:
-            actor_loss_text = "n/a" if actor_loss_value is None else f"{actor_loss_value:.4f}"
+            actor_loss_text = (
+                "n/a" if actor_loss_value is None else f"{actor_loss_value:.4f}"
+            )
             print(
                 "DDPG update "
                 f"{self._update_count}: "
@@ -270,14 +292,14 @@ class DDPGClient(FeatureExtractionClient):
             return
         self._episode_count += 1
         result = "finished" if finished else "timed_out"
-        mean_step_reward = (
-            self._episode_return / max(1, self._episode_length)
-        )
+        mean_step_reward = self._episode_return / max(1, self._episode_length)
         q_loss_text = "n/a" if self._last_q_loss is None else f"{self._last_q_loss:.4f}"
         actor_loss_text = (
             "n/a" if self._last_actor_loss is None else f"{self._last_actor_loss:.4f}"
         )
-        q_value_text = "n/a" if self._last_q_value is None else f"{self._last_q_value:.4f}"
+        q_value_text = (
+            "n/a" if self._last_q_value is None else f"{self._last_q_value:.4f}"
+        )
 
         elapsed_real_time = systime.time() - self._script_start_time
         print(
@@ -323,7 +345,9 @@ class DDPGClient(FeatureExtractionClient):
             checkpoint.get("qf_target_state_dict", checkpoint["qf_state_dict"])
         )
         if "actor_optimizer_state_dict" in checkpoint:
-            self.actor_optimizer.load_state_dict(checkpoint["actor_optimizer_state_dict"])
+            self.actor_optimizer.load_state_dict(
+                checkpoint["actor_optimizer_state_dict"]
+            )
         if "q_optimizer_state_dict" in checkpoint:
             self.q_optimizer.load_state_dict(checkpoint["q_optimizer_state_dict"])
         self._global_step = int(checkpoint.get("global_step", 0))

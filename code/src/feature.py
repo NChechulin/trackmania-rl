@@ -28,6 +28,7 @@ class FeatureVector:
     - future_direction_15m_local: local unit direction 15m ahead on the centerline.
     - future_direction_30m_local: local unit direction 30m ahead on the centerline.
     """
+
     speed_norm: float
     speed_ema_norm: float
     forward_speed_norm: float
@@ -45,10 +46,8 @@ class FeatureVector:
     future_direction_5m_local: Vec3D
     future_direction_15m_local: Vec3D
     future_direction_30m_local: Vec3D
-    # road-related features
-    wall_cosine: float
-    distance_to_wall_1: float
-    distance_to_wall_2: float
+    distance_to_left_wall: float
+    distance_to_right_wall: float
 
     def to_flat_dict(self) -> dict:
         out = {}

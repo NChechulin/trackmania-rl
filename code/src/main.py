@@ -17,32 +17,37 @@ def main():
     #             r"C:\Users\chech\Documents\thesis\code\temp_experiments\user_input.pkl"
     #         )
     centerline_path = Path(
-        r"C:\Users\chech\Documents\thesis\code\training-data\b1-centerline.pkl"
+        r"C:\Users\chech\Documents\thesis\code\training-data\ai-centerline.pkl"
+    )
+    track_path = Path(
+        r"C:\Users\chech\Documents\TmForever\Tracks\Challenges\My Challenges\AITRACK2.Challenge.Gbx"
     )
     # action_sequence = ActionSequence.from_pickle(recording_path)
     # replay = GeneticClient(action_sequence=action_sequence, recording_path=None, simulation_speed=2.0)
-    ddpg = DDPGClient(
-        centerline_path=centerline_path,
-        simulation_speed=1,
-        deterministic=False,
-    )
-    # ppo = PPOClient(
+    # ddpg = DDPGClient(
     #     centerline_path=centerline_path,
-    #     simulation_speed=5,
+    #     track_path=track_path,
+    #     simulation_speed=2,
     #     deterministic=False,
     # )
+    ppo = PPOClient(
+        centerline_path=centerline_path,
+        track_path=track_path,
+        simulation_speed=3,
+        deterministic=False,
+    )
     # road = RoadClient(simulation_speed=1.0)
-    feat = FeatureExtractionClient(centerline_path=centerline_path, simulation_speed=1)
+    feat = FeatureExtractionClient(centerline_path=centerline_path, track_path=track_path, simulation_speed=1)
 
     # record = RecordClient(
     #     output_path=Path(
-    #         r"C:\Users\chech\Documents\thesis\code\training-data\b1-user_input.pkl"
+    #         r"C:\Users\chech\Documents\thesis\code\training-data\ai-user-input.pkl"
     #     ),
-    #     simulation_speed=1.0,
+    #     simulation_speed=0.5,
     # )
 
     run_client(
-        feat,
+        ppo,
         server_name,
     )
 

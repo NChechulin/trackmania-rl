@@ -111,6 +111,7 @@ class PPOClient(FeatureExtractionClient):
     def __init__(
         self,
         centerline_path: Path,
+        track_path: Path,
         simulation_speed: float = 1.0,
         deterministic: bool = False,
         weights_path: Path | None = None,
@@ -118,7 +119,9 @@ class PPOClient(FeatureExtractionClient):
         max_episode_time_ms: int = 45_000,
     ) -> None:
         super().__init__(
-            centerline_path=centerline_path, simulation_speed=simulation_speed
+            centerline_path=centerline_path,
+            track_path=track_path,
+            simulation_speed=simulation_speed,
         )
         self.deterministic = deterministic
         self.weights_path = Path(weights_path) if weights_path is not None else None
@@ -132,17 +135,17 @@ class PPOClient(FeatureExtractionClient):
         self.gamma = 0.995
         self.gae_lambda = 0.97
 
-        self.clip_coef = 0.3              # was too tight
-        self.entropy_coef = 0.01          # 🔥 MASSIVE FIX (was 0.092!!)
+        self.clip_coef = 0.3  # was too tight
+        self.entropy_coef = 0.01  # 🔥 MASSIVE FIX (was 0.092!!)
         self.value_coef = 0.5
 
         self.max_grad_norm = 0.5
 
-        self.rollout_size = 4096          # more stable gradients
-        self.update_epochs = 10           # more learning per batch
-        self.minibatch_size = 256         # better gradient signal
+        self.rollout_size = 4096  # more stable gradients
+        self.update_epochs = 10  # more learning per batch
+        self.minibatch_size = 256  # better gradient signal
 
-        self.learning_rate = 3e-4         # was too low for PPO
+        self.learning_rate = 3e-4  # was too low for PPO
         self.print_every_updates = 1
 
         self.reward_calculator = TrackRewardCalculator()

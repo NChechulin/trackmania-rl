@@ -22,7 +22,7 @@ class RoadClient(BaseClient):
 
         for block in challenge.blocks:
             if "Sculpt" not in block.name:
-                blocks.append(RoadBlock.from_block(block))
+                blocks.append(RoadBlock.from_gbx_block(block))
         self.road = Road(blocks)
 
     def on_registered(self, iface: TMInterface) -> None:
@@ -56,7 +56,7 @@ class RoadClient(BaseClient):
             # calculate distances to the walls (the block coordinates are the center of block)
             # the block half-extent along X/Z is 16 units (BLOCK_SIZE / 2)
             half_extent = 16.0
-            proj = pos - block.position_xyz
+            proj = pos - block.center_xyz
             distance_to_walls = [
                 abs(half_extent - np.dot(proj, wall1)),
                 abs(half_extent - np.dot(proj, wall2)),
@@ -67,7 +67,6 @@ class RoadClient(BaseClient):
             print(f"Road block at time {time}: {road_block}")
             print(f"Wall cosine: {wall_cosine:.4f}")
             print(f"Distances to walls: {distance_to_walls}")
-
 
     def on_checkpoint_count_changed(
         self,
