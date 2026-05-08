@@ -449,8 +449,6 @@ class PPOClient(FeatureExtractionClient):
         self._pending_feat = current_feat
 
         iface.set_input_state(
-            **InputState(
-                gas=float(action[0]), steer=round(action[1])
-            ).to_binary_tm_input(),
+            **InputState(gas=float(action[0]), steer=float(action[1])).to_tm_input(),
             sim_clear_buffer=True,
         )

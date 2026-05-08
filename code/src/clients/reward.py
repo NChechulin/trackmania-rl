@@ -8,12 +8,12 @@ from state import InputState
 
 @dataclass(slots=True)
 class RewardConfig:
-    progress_scale: float = 10000.0
+    progress_scale: float = 25000.0
     slow_progress_scale: float = 1.0
     regression_penalty_scale: float = 0.5
     speed_scale: float = 0.1
-    lateral_error_scale: float = 0.05
-    heading_error_scale: float = 0.5
+    lateral_error_scale: float = 0.1
+    heading_error_scale: float = 1.0
     off_track_deadzone: float = 1.0
     off_track_penalty_scale: float = 0.1
     gas_reward_scale: float = 0.05
@@ -22,9 +22,9 @@ class RewardConfig:
     slow_brake_penalty_scale: float = 0.05
     stuck_speed_threshold: float = 0.04
     stuck_progress_threshold: float = 1e-5
-    stuck_warmup_steps: int = 15
-    stuck_penalty_scale: float = 0.03
-    stuck_penalty_cap: float = 0.5
+    stuck_warmup_steps: int = 100
+    stuck_penalty_scale: float = 0.01
+    stuck_penalty_cap: float = 0.1
     steer_flip_deadzone: float = 0.15
     steer_flip_penalty: float = 0.1
     off_track_penalty_scale: float = 0.1

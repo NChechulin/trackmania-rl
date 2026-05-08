@@ -28,5 +28,8 @@ class BaseClient(Client):
     ):
         # print(f"Reached checkpoint {current}/{target}")
         if current == target:
+            iface.set_timeout(5000)
             self.finished = True
             iface.prevent_simulation_finish()
+            self.on_run_step(iface, iface.get_simulation_state().time)
+            self.on_registered(iface)

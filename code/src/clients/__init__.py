@@ -3,6 +3,7 @@ from .replay import ReplayClient
 from .genetic import GeneticClient
 from .ddpg import DDPGClient
 from .ppo import PPOClient
+from .manual_drive import ManualDrive
 from .feature import FeatureExtractionClient
 from .reward import TrackRewardCalculator
 
@@ -14,4 +15,5 @@ __all__ = [
     "FeatureExtractionClient",
     "GeneticClient",
     "TrackRewardCalculator",
+    "ManualDrive",
 ]

@@ -277,11 +277,19 @@ class DDPGClient(FeatureExtractionClient):
             )
 
     def _maybe_train(self) -> None:
-        if self._global_step <= self.learning_starts:
-            return
+        # Default behavior: follow regular training schedule.
+        self._maybe_train_force(False)
+
+    def _maybe_train_force(self, force: bool = False) -> None:
+        # When not forcing, respect learning_starts and train_frequency.
+        if not force:
+            if self._global_step <= self.learning_starts:
+                return
+            if self._global_step % self.train_frequency != 0:
+                return
+
+        # Always require at least one full batch to perform training.
         if len(self.replay_buffer) < self.batch_size:
-            return
-        if self._global_step % self.train_frequency != 0:
             return
 
         for _ in range(self.gradient_steps):
@@ -404,6 +412,9 @@ class DDPGClient(FeatureExtractionClient):
             self._maybe_train()
 
         if is_finished or is_timed_out:
+            # Ensure any pending/needed training runs before resetting the episode.
+            self._maybe_train_force(force=True)
+
             if is_finished:
                 self._total_game_time += state.race_time
             self._print_episode_summary(
@@ -419,9 +430,6 @@ class DDPGClient(FeatureExtractionClient):
         self._pending_feat = current_feat
 
         iface.set_input_state(
-            **InputState(
-                gas=float(action[0]),
-                steer=round(action[1]),
-            ).to_binary_tm_input(),
+            **InputState(gas=float(action[0]), steer=float(action[1])).to_tm_input(),
             sim_clear_buffer=True,
         )
