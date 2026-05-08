@@ -8,7 +8,7 @@ import torch
 import torch.nn as nn
 from tminterface.interface import TMInterface
 
-from clients.feature import FeatureExtractionClient
+from clients.base_agent import BaseAgentClient
 from clients.reward import TrackRewardCalculator
 from feature import FeatureVector
 from state import InputState
@@ -107,7 +107,7 @@ class RolloutBatch:
         return len(self.rewards)
 
 
-class PPOClient(FeatureExtractionClient):
+class PPOClient(BaseAgentClient):
     def __init__(
         self,
         centerline_path: Path,
@@ -117,20 +117,18 @@ class PPOClient(FeatureExtractionClient):
         weights_path: Path | None = None,
         device: str | None = None,
         max_episode_time_ms: int = 45_000,
+        tb_log_dir: Path | None = None,
     ) -> None:
         super().__init__(
             centerline_path=centerline_path,
             track_path=track_path,
             simulation_speed=simulation_speed,
+            deterministic=deterministic,
+            weights_path=weights_path,
+            device=device,
+            max_episode_time_ms=max_episode_time_ms,
+            tb_log_dir=tb_log_dir,
         )
-        self.deterministic = deterministic
-        self.weights_path = Path(weights_path) if weights_path is not None else None
-        self.device = (
-            torch.device(device)
-            if device is not None
-            else torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        )
-        self.max_episode_time_ms = max_episode_time_ms
 
         self.gamma = 0.995
         self.gae_lambda = 0.97
@@ -148,44 +146,16 @@ class PPOClient(FeatureExtractionClient):
         self.learning_rate = 3e-4  # was too low for PPO
         self.print_every_updates = 1
 
-        self.reward_calculator = TrackRewardCalculator()
         self.rollout = RolloutBatch()
         self.model = ActorCritic(_feature_dim()).to(self.device)
         self.optimizer = torch.optim.Adam(
             self.model.parameters(), lr=self.learning_rate, eps=1e-5
         )
 
-        self._pending_obs: np.ndarray | None = None
-        self._pending_action: np.ndarray | None = None
-        self._pending_log_prob: float | None = None
-        self._pending_value: float | None = None
-        self._pending_feat: Any | None = None
-        self._update_count = 0
-        self._episode_return = 0.0
-        self._episode_start_time: float | None = None
-        self._episode_length = 0
-        self._script_start_time = systime.time()
-        self._total_game_time = 0
-
         if self.weights_path is not None and self.weights_path.exists():
             self._load_weights(self.weights_path)
 
-    def on_registered(self, iface: TMInterface) -> None:
-        super().on_registered(iface)
-        self.reward_calculator.reset()
-        self._pending_obs = None
-        self._pending_action = None
-        self._pending_log_prob = None
-        self._pending_value = None
-        self._pending_feat = None
-        self._episode_return = 0.0
-        self._episode_length = 0
-        self._episode_start_time = systime.time()
-
-    def on_deregistered(self, iface):
-        if self.weights_path is not None:
-            self._save_weights(self.weights_path)
-        super().on_deregistered(iface)
+    # on_registered/on_deregistered handled by BaseAgentClient
 
     def _feature_to_obs(self, feat: FeatureVector) -> np.ndarray:
         return feat.to_flat_numpy(dtype=np.float32)
@@ -222,6 +192,17 @@ class PPOClient(FeatureExtractionClient):
         self.rollout.rewards.append(reward)
         self.rollout.dones.append(done)
         self.rollout.values.append(value)
+
+    def _store_transition(self, **kwargs):
+        # Delegate to existing append API (keeps compatibility with previous name)
+        self._append_transition(
+            kwargs.get("obs"),
+            kwargs.get("action"),
+            kwargs.get("log_prob"),
+            kwargs.get("reward"),
+            kwargs.get("done"),
+            kwargs.get("value"),
+        )
 
     def _maybe_train(self, force: bool = False) -> None:
         if not force and len(self.rollout) < self.rollout_size:
@@ -353,6 +334,12 @@ class PPOClient(FeatureExtractionClient):
 
         self.rollout.clear()
 
+        # publish some NN-specific metrics to tensorboard if available
+        try:
+            self.publish_nn_metrics({"clipfrac": float(np.mean(clip_fracs))})
+        except Exception:
+            pass
+
     @staticmethod
     def _explained_variance(returns: torch.Tensor, values: torch.Tensor) -> float:
         variance_returns = torch.var(returns, unbiased=False)
@@ -400,44 +387,13 @@ class PPOClient(FeatureExtractionClient):
             state.race_time >= self.max_episode_time_ms and not is_finished
         )
 
-        if (
-            self._pending_obs is not None
-            and self._pending_action is not None
-            and self._pending_log_prob is not None
-            and self._pending_value is not None
-            and self._pending_feat is not None
-        ):
-            action_state = InputState(
-                gas=float(self._pending_action[0]), steer=float(self._pending_action[1])
-            )
-            reward = self.reward_calculator.calculate(
-                previous_feat=self._pending_feat,
-                current_feat=current_feat,
-                action=action_state,
-                current_time_ms=state.race_time,
-                done=is_finished,
-            )
-            self._episode_return += reward
-            self._episode_length += 1
-            self._append_transition(
-                obs=self._pending_obs,
-                action=self._pending_action,
-                log_prob=self._pending_log_prob,
-                reward=reward,
-                done=is_finished or is_timed_out,
-                value=self._pending_value,
-            )
+        # process any pending transition (reward calculation + storage)
+        self._process_pending_transition(state, current_feat, current_obs, is_finished, is_timed_out)
 
         if is_finished or is_timed_out:
-            self._maybe_train(force=True)
-
-            if is_finished:
-                self._total_game_time += state.race_time
-                elapsed_real_time = systime.time() - self._script_start_time
-                print(
-                    f"Episode finished: total_game_time={self._total_game_time}ms, total_real_time={elapsed_real_time:.2f}s, "
-                    f"return={self._episode_return:.2f}, length={self._episode_length}"
-                )
+            # ensure final training + metrics
+            self._handle_episode_end(state, finished=is_finished, timed_out=is_timed_out)
+            # reset via base behavior
             self.on_registered(iface)
             return
 
@@ -451,4 +407,11 @@ class PPOClient(FeatureExtractionClient):
         iface.set_input_state(
             **InputState(gas=float(action[0]), steer=float(action[1])).to_tm_input(),
             sim_clear_buffer=True,
+        )
+
+    def _on_episode_end(self, *, finished: bool, timed_out: bool) -> None:
+        elapsed_real_time = systime.time() - self._script_start_time
+        print(
+            f"Episode finished: total_game_time={self._total_game_time}ms, total_real_time={elapsed_real_time:.2f}s, "
+            f"return={self._episode_return:.2f}, length={self._episode_length}"
         )

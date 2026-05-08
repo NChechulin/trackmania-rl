@@ -48,6 +48,8 @@ class FeatureVector:
     future_direction_30m_local: Vec3D
     distance_to_left_wall: float
     distance_to_right_wall: float
+    is_touching_left_wall: bool
+    is_touching_right_wall: bool
 
     def to_flat_dict(self) -> dict:
         out = {}
@@ -61,7 +63,7 @@ class FeatureVector:
             ):
                 arr = np.asarray(val)
                 out[f"{name}_x"] = float(arr[0])
-                out[f"{name}_y"] = float(arr[1])
+                # out[f"{name}_y"] = float(arr[1]) # omitting y since it is often near zero and less informative
                 out[f"{name}_z"] = float(arr[2])
             else:
                 out[name] = (
@@ -81,7 +83,9 @@ class FeatureVector:
                 and len(val) == 3
             ):
                 arr = np.asarray(val, dtype=dtype).ravel()
-                flat.extend([float(x) for x in arr])
+                flat.append(float(arr[0]))
+                # flat.append(float(arr[1])) # omitting y since it is often near zero and less informative
+                flat.append(float(arr[2]))
             else:
                 flat.append(float(val))
         return np.asarray(flat, dtype=dtype)
@@ -93,47 +97,6 @@ class FeatureVector:
             raise ImportError("PyTorch is required for to_flat_torch: " + str(e))
         arr = self.to_flat_numpy(dtype=np.float32)
         return torch.from_numpy(arr)
-
-    @classmethod
-    def from_flat_dict(cls, d: dict):
-        kwargs = {}
-        for f in fields(cls):
-            name = f.name
-            if f"{name}_x" in d and f"{name}_y" in d and f"{name}_z" in d:
-                kwargs[name] = np.array(
-                    [d[f"{name}_x"], d[f"{name}_y"], d[f"{name}_z"]], dtype=float
-                )
-            else:
-                # allow missing numeric keys to be created from strings/numbers
-                kwargs[name] = d.get(name)
-        return cls(**kwargs)
-
-    @classmethod
-    def from_flat_numpy(cls, arr: np.ndarray):
-        arr = np.asarray(arr).ravel()
-        idx = 0
-        kwargs = {}
-        for f in fields(cls):
-            # determine if field is a 3-vector by checking the annotation alias Vec3D
-            ann = cls.__annotations__.get(f.name)
-            is_vec = ann is Vec3D or ann is np.ndarray
-            if is_vec:
-                vals = arr[idx : idx + 3].astype(float)
-                kwargs[f.name] = np.array(
-                    [float(vals[0]), float(vals[1]), float(vals[2])]
-                )
-                idx += 3
-            else:
-                kwargs[f.name] = float(arr[idx])
-                idx += 1
-        return cls(**kwargs)
-
-    @classmethod
-    def from_flat_torch(cls, tensor):
-        if isinstance(tensor, torch.Tensor):
-            return cls.from_flat_numpy(tensor.detach().cpu().numpy())
-        else:
-            return cls.from_flat_numpy(np.asarray(tensor))
 
     def __dict__(self) -> dict:
         return asdict(self)

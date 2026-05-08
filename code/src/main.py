@@ -6,7 +6,6 @@ from clients.feature import FeatureExtractionClient
 from clients.record import RecordClient
 from clients.ddpg import DDPGClient
 from clients.ppo import PPOClient
-from clients.ppo_debug import PPODebugClient
 from clients.manual_drive import ManualDrive
 from clients.road import RoadClient
 
@@ -29,18 +28,14 @@ def main():
     ddpg = DDPGClient(
         centerline_path=centerline_path,
         track_path=track_path,
-        simulation_speed=2,
+        simulation_speed=3,
         deterministic=False,
         weights_path=Path(
             r"C:\Users\chech\Documents\thesis\code\training-data\ddpg_weights_final.pt"
         ),
+        tb_log_dir=Path(r"C:\Users\chech\Documents\thesis\code\runs\tb_logs_ddpg"),
     )
-    # ppo = PPODebugClient(
-    #     centerline_path=centerline_path,
-    #     track_path=track_path,
-    #     simulation_speed=3,
-    #     deterministic=False,
-    # )
+    # ppo = PPOClient(...)
     # road = RoadClient(simulation_speed=1.0)
     # feat = FeatureExtractionClient(centerline_path=centerline_path, track_path=track_path, simulation_speed=1)
 

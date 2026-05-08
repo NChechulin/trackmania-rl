@@ -9,7 +9,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from tminterface.interface import TMInterface
 
-from clients.feature import FeatureExtractionClient
+from clients.base_agent import BaseAgentClient
 from clients.reward import TrackRewardCalculator
 from feature import FeatureVector
 from state import InputState
@@ -106,7 +106,7 @@ class Actor(nn.Module):
         return torch.tanh(self.fc_mu(x))
 
 
-class DDPGClient(FeatureExtractionClient):
+class DDPGClient(BaseAgentClient):
     def __init__(
         self,
         centerline_path: Path,
@@ -116,37 +116,33 @@ class DDPGClient(FeatureExtractionClient):
         weights_path: Path | None = None,
         device: str | None = None,
         max_episode_time_ms: int = 45_000,
+        tb_log_dir: Path | None = None,
     ) -> None:
         super().__init__(
             centerline_path=centerline_path,
             track_path=track_path,
             simulation_speed=simulation_speed,
+            deterministic=deterministic,
+            weights_path=weights_path,
+            device=device,
+            max_episode_time_ms=max_episode_time_ms,
+            tb_log_dir=tb_log_dir,
         )
-        self.deterministic = deterministic
-        self.weights_path = Path(weights_path) if weights_path is not None else None
-        self.device = (
-            torch.device(device)
-            if device is not None
-            else torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        )
-        self.max_episode_time_ms = max_episode_time_ms
 
         self.gamma = 0.99
         self.tau = 0.005
         self.learning_rate = 3e-4
-        self.buffer_size = int(1e6)
+        self.buffer_size = int(5e5)
         self.batch_size = 1024
-        self.exploration_noise = 0.1
-        self.learning_starts = 10_000
-        self.policy_frequency = 2
-        self.train_frequency = 8
+        self.exploration_noise = 0.2
+        self.learning_starts = 9_000
+        self.policy_frequency = 1
         self.gradient_steps = 2
-        self.print_every_updates = 10000
+        self.print_every_updates = 1
 
         obs_dim = _feature_dim()
         action_dim = 2
 
-        self.reward_calculator = TrackRewardCalculator()
         self.replay_buffer = ReplayBuffer(self.buffer_size, obs_dim, action_dim)
 
         self.actor = Actor(obs_dim, action_dim).to(self.device)
@@ -161,17 +157,7 @@ class DDPGClient(FeatureExtractionClient):
         )
         self.q_optimizer = torch.optim.Adam(self.qf.parameters(), lr=self.learning_rate)
 
-        self._pending_obs: np.ndarray | None = None
-        self._pending_action: np.ndarray | None = None
-        self._pending_feat: Any | None = None
         self._global_step = 0
-        self._update_count = 0
-        self._episode_return = 0.0
-        self._episode_length = 0
-        self._script_start_time = systime.time()
-        self._total_game_time = 0
-        self._episode_count = 0
-
         self._last_q_loss: float | None = None
         self._last_actor_loss: float | None = None
         self._last_q_value: float | None = None
@@ -261,7 +247,10 @@ class DDPGClient(FeatureExtractionClient):
         if self.weights_path is not None and self._update_count % 500 == 0:
             self._save_weights(self.weights_path)
 
-        if self._update_count % self.print_every_updates == 0:
+        if (
+            self._update_count % self.print_every_updates == 0
+            and self._episode_length > 0
+        ):
             actor_loss_text = (
                 "n/a" if actor_loss_value is None else f"{actor_loss_value:.4f}"
             )
@@ -276,12 +265,8 @@ class DDPGClient(FeatureExtractionClient):
                 f"episode_length={self._episode_length}"
             )
 
-    def _maybe_train(self) -> None:
-        # Default behavior: follow regular training schedule.
-        self._maybe_train_force(False)
-
     def _maybe_train_force(self, force: bool = False) -> None:
-        # When not forcing, respect learning_starts and train_frequency.
+        """Train the model. When force=True, skip learning_starts check (for episode-end training)."""
         if not force:
             if self._global_step <= self.learning_starts:
                 return
@@ -295,10 +280,34 @@ class DDPGClient(FeatureExtractionClient):
         for _ in range(self.gradient_steps):
             self._train_step()
 
+    def _store_transition(
+        self,
+        *,
+        obs,
+        action,
+        log_prob=None,
+        reward: float,
+        done: bool,
+        value=None,
+        next_obs=None,
+    ):
+        # Add to replay buffer and update counters consistent with previous behavior.
+        self.replay_buffer.add(
+            obs=obs,
+            next_obs=next_obs,
+            action=action,
+            reward=reward,
+            done=done,
+        )
+
+        self._episode_return += reward
+        # self._episode_length += 1
+        self._global_step += 1
+        # Training only happens at episode end via _handle_episode_end()
+
     def _print_episode_summary(self, *, finished: bool, timed_out: bool) -> None:
         if self._episode_length == 0:
             return
-        self._episode_count += 1
         result = "finished" if finished else "timed_out"
         mean_step_reward = self._episode_return / max(1, self._episode_length)
         q_loss_text = "n/a" if self._last_q_loss is None else f"{self._last_q_loss:.4f}"
@@ -381,45 +390,14 @@ class DDPGClient(FeatureExtractionClient):
             state.race_time >= self.max_episode_time_ms and not is_finished
         )
 
-        if (
-            self._pending_obs is not None
-            and self._pending_action is not None
-            and self._pending_feat is not None
-        ):
-            action_state = InputState(
-                gas=float(self._pending_action[0]),
-                steer=float(self._pending_action[1]),
-            )
-            reward = self.reward_calculator.calculate(
-                previous_feat=self._pending_feat,
-                current_feat=current_feat,
-                action=action_state,
-                current_time_ms=state.race_time,
-                done=is_finished,
-            )
-            done = is_finished or is_timed_out
-            self.replay_buffer.add(
-                obs=self._pending_obs,
-                next_obs=current_obs,
-                action=self._pending_action,
-                reward=reward,
-                done=done,
-            )
-
-            self._episode_return += reward
-            self._episode_length += 1
-            self._global_step += 1
-            self._maybe_train()
+        # process pending transition (reward calc and storage)
+        self._process_pending_transition(
+            state, current_feat, current_obs, is_finished, is_timed_out
+        )
 
         if is_finished or is_timed_out:
-            # Ensure any pending/needed training runs before resetting the episode.
-            self._maybe_train_force(force=True)
-
-            if is_finished:
-                self._total_game_time += state.race_time
-            self._print_episode_summary(
-                finished=is_finished,
-                timed_out=is_timed_out,
+            self._handle_episode_end(
+                state, finished=is_finished, timed_out=is_timed_out
             )
             self.on_registered(iface)
             return
@@ -433,3 +411,7 @@ class DDPGClient(FeatureExtractionClient):
             **InputState(gas=float(action[0]), steer=float(action[1])).to_tm_input(),
             sim_clear_buffer=True,
         )
+
+    def _on_episode_end(self, *, finished: bool, timed_out: bool) -> None:
+        # Reuse the existing summary printer
+        self._print_episode_summary(finished=finished, timed_out=timed_out)

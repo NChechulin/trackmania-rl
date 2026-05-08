@@ -377,7 +377,7 @@ class FeatureExtractionClient(BaseClient):
 
             except Exception:
                 pass
-
+        
         self.last_feat = FeatureVector(
             speed_norm=speed_norm,
             speed_ema_norm=self.speed_ema_norm,
@@ -399,6 +399,8 @@ class FeatureExtractionClient(BaseClient):
             # default wall features
             distance_to_left_wall=distance_to_left_wall / _WALL_DISTANCE_SCALE,
             distance_to_right_wall=distance_to_right_wall / _WALL_DISTANCE_SCALE,
+            is_touching_left_wall=distance_to_left_wall < 4.8,
+            is_touching_right_wall=distance_to_right_wall < 4.8,
         )
 
         # compute wall features if road data available
