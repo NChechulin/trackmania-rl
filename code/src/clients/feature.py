@@ -10,7 +10,6 @@ _SPEED_SCALE = 300.0
 _POSITION_DELTA_SCALE = 5.0
 _CENTERLINE_DISTANCE_SCALE = 25.0
 _FUTURE_LOOKAHEADS = (5.0, 15.0, 30.0)
-_WALL_DISTANCE_SCALE = 16.0
 
 
 def distance(a, b) -> float:
@@ -157,15 +156,60 @@ class FeatureExtractionClient(BaseClient):
         forward = self._normalize_vector(forward, np.array([1.0, 0.0, 0.0]))
 
         up_world = np.array([0.0, 1.0, 0.0], dtype=float)
-        right = np.cross(up_world, forward)
+        # right should point to the car's right-hand side in world coords.
+        # Use forward x up to get a right vector with consistent sign.
+        right = np.cross(forward, up_world)
         right = self._normalize_vector(right, np.array([0.0, 0.0, 1.0]))
-        up = self._normalize_vector(np.cross(forward, right), up_world)
+        up = self._normalize_vector(np.cross(right, forward), up_world)
 
         basis = np.stack([forward, right, up], axis=0)
         return basis, forward, right, up
 
+    def _basis_from_velocity(
+        self,
+        velocity: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Compute basis from world velocity vector.
+        
+        Forward direction is derived from velocity (projected to horizontal plane).
+        Right and up are computed to form an orthonormal basis.
+        """
+        up_world = np.array([0.0, 1.0, 0.0], dtype=float)
+        
+        # Project velocity onto horizontal plane (remove y component)
+        velocity_h = np.asarray(velocity, dtype=float)
+        velocity_h[1] = 0.0
+        
+        # Forward is the normalized horizontal velocity
+        forward = self._normalize_vector(velocity_h, np.array([1.0, 0.0, 0.0]))
+        
+        # Right is perpendicular to forward in the horizontal plane
+        right = np.cross(forward, up_world)
+        right = self._normalize_vector(right, np.array([0.0, 0.0, 1.0]))
+        
+        # Up is vertical (cross(right, forward) ensures orthogonality)
+        up = self._normalize_vector(np.cross(right, forward), up_world)
+        
+        basis = np.stack([forward, right, up], axis=0)
+        return basis, forward, right, up
+
     def _world_to_local(self, vec: np.ndarray, basis: np.ndarray) -> np.ndarray:
-        return basis @ np.asarray(vec, dtype=float)
+        # Basis rows: [forward, right, up].
+        # Project the world vector into the car's plane (remove up component)
+        # then express it in the car-local forward/right coordinates.
+        v = np.asarray(vec, dtype=float)
+        forward = basis[0]
+        right = basis[1]
+        up = basis[2]
+
+        # remove vertical component relative to car's up
+        v_plane = v - up * float(np.dot(up, v))
+
+        f_comp = float(np.dot(forward, v_plane))
+        r_comp = float(np.dot(right, v_plane))
+        # keep up component explicit (should be ~0 after projection)
+        u_comp = float(np.dot(up, v))
+        return np.array([f_comp, r_comp, u_comp], dtype=float)
 
     def _sample_centerline_position(self, distance_along_track: float) -> np.ndarray:
         clipped_distance = float(
@@ -246,7 +290,10 @@ class FeatureExtractionClient(BaseClient):
         curr_pos = np.array(state.position)
         prev_pos = self.__prev_pos
         orientation = np.array(state.yaw_pitch_roll, dtype=float)
-        basis, _, _, _ = self._basis_from_yaw_pitch_roll(orientation)
+        
+        # Get velocity first to use as basis forward direction
+        velocity_world = np.array(state.velocity, dtype=float)
+        basis, _, _, _ = self._basis_from_velocity(velocity_world)
         curr_yaw = float(orientation[0])
 
         if prev_pos is not None:
@@ -278,13 +325,12 @@ class FeatureExtractionClient(BaseClient):
         if self._prev_time is not None:
             progress_delta = track_progress - self._prev_track_progress
 
-        velocity_world = np.array(state.velocity, dtype=float)
         velocity_local = self._world_to_local(velocity_world, basis) / _SPEED_SCALE
         position_delta_local = (
             self._world_to_local(position_delta, basis) / _POSITION_DELTA_SCALE
         )
 
-        speed_norm = float(np.linalg.norm(velocity_world) / _SPEED_SCALE)
+        speed_norm = float(state.display_speed / _SPEED_SCALE)
         forward_speed_norm = float(velocity_local[0])
         lateral_speed_norm = float(velocity_local[1])
 
@@ -377,7 +423,7 @@ class FeatureExtractionClient(BaseClient):
 
             except Exception:
                 pass
-        
+
         self.last_feat = FeatureVector(
             speed_norm=speed_norm,
             speed_ema_norm=self.speed_ema_norm,
@@ -397,10 +443,10 @@ class FeatureExtractionClient(BaseClient):
             future_direction_15m_local=future_direction_15m_local,
             future_direction_30m_local=future_direction_30m_local,
             # default wall features
-            distance_to_left_wall=distance_to_left_wall / _WALL_DISTANCE_SCALE,
-            distance_to_right_wall=distance_to_right_wall / _WALL_DISTANCE_SCALE,
-            is_touching_left_wall=distance_to_left_wall < 4.8,
-            is_touching_right_wall=distance_to_right_wall < 4.8,
+            distance_to_left_wall=distance_to_left_wall,
+            distance_to_right_wall=distance_to_right_wall,
+            is_touching_left_wall=(distance_to_left_wall < 1e-2) * 1.0,
+            is_touching_right_wall=(distance_to_right_wall < 1e-2) * 1.0,
         )
 
         # compute wall features if road data available

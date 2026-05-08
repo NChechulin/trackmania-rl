@@ -43,6 +43,7 @@ def main():
         centerline_path=centerline_path,
         track_path=track_path,
         simulation_speed=1.0,
+        max_episode_time_ms=1_000_000,  # effectively disable time limit for manual driving
     )
 
     # record = RecordClient(
@@ -53,7 +54,7 @@ def main():
     # )
 
     run_client(
-        ddpg,
+        manual,
         server_name,
     )
 

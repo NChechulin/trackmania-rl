@@ -9,6 +9,7 @@ BLOCK_SIZE = (
     32.0  # each block is 32x32 in TM, we can scale it down for easier calculations
 )
 BLOCK_DIMENSIONS = np.array([32, 8, 32])
+_WALL_DISTANCE_SCALE = 23.0
 
 
 class EnterDirection(Enum):
@@ -101,16 +102,16 @@ class RoadBlock:
         return cls(name, rotation, position_grid)
 
     def top_left_corner(self) -> Vec3D:
-        return self._top_left_corner
+        return self._top_left_corner.copy()
 
     def top_right_corner(self) -> Vec3D:
-        return self._top_right_corner
+        return self._top_right_corner.copy()
 
     def bottom_left_corner(self) -> Vec3D:
-        return self._bottom_left_corner
+        return self._bottom_left_corner.copy()
 
     def bottom_right_corner(self) -> Vec3D:
-        return self._bottom_right_corner
+        return self._bottom_right_corner.copy()
 
     def get_lateral_distance_to_walls(
         self, x: float, y: float, z: float
@@ -194,7 +195,10 @@ class RoadBlock:
         if self.name == "StadiumRoadMainStartLine":
             left_wall_dist, right_wall_dist = right_wall_dist, left_wall_dist
 
-        return left_wall_dist, right_wall_dist
+        return (
+            (left_wall_dist - 4.5) / _WALL_DISTANCE_SCALE,
+            (right_wall_dist - 4.5) / _WALL_DISTANCE_SCALE,
+        )
 
 
 @dataclass
