@@ -23,10 +23,12 @@ class FeatureVector:
     - velocity_local: world velocity projected into the car-local frame.
     - position_delta_local: step-to-step displacement projected locally.
     - to_centerline_local: vector from the car to the projected centerline point.
-    - track_direction_local: local unit direction of the immediate track tangent.
-    - future_direction_5m_local: local unit direction 5m ahead on the centerline.
-    - future_direction_15m_local: local unit direction 15m ahead on the centerline.
-    - future_direction_30m_local: local unit direction 30m ahead on the centerline.
+    - lateral_error_5m: signed lateral offset from centerline at 5m lookahead.
+    - heading_error_5m: signed heading error at 5m lookahead.
+    - lateral_error_15m: signed lateral offset from centerline at 15m lookahead.
+    - heading_error_15m: signed heading error at 15m lookahead.
+    - lateral_error_30m: signed lateral offset from centerline at 30m lookahead.
+    - heading_error_30m: signed heading error at 30m lookahead.
     """
 
     speed_norm: float
@@ -42,10 +44,12 @@ class FeatureVector:
     velocity_local: Vec3D
     position_delta_local: Vec3D
     to_centerline_local: Vec3D
-    track_direction_local: Vec3D
-    future_direction_5m_local: Vec3D
-    future_direction_15m_local: Vec3D
-    future_direction_30m_local: Vec3D
+    lateral_error_5m: float
+    heading_error_5m: float
+    lateral_error_15m: float
+    heading_error_15m: float
+    lateral_error_30m: float
+    heading_error_30m: float
     distance_to_left_wall: float
     distance_to_right_wall: float
     is_touching_left_wall: bool

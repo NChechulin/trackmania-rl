@@ -28,7 +28,7 @@ class ManualDrive(FeatureExtractionClient):
         self._episode_length = 0
         self._episode_start_time = None
         self._total_game_time = 0
-        
+
         self.feature_visualizer = FeatureVectorVisualizer(width=700, height=900)
 
     def on_registered(self, iface: TMInterface) -> None:
@@ -38,7 +38,7 @@ class ManualDrive(FeatureExtractionClient):
         self._episode_return = 0.0
         self._episode_length = 0
         self._episode_start_time = systime.time()
-        
+
         # Show visualizer window if it has valid features
         if self.last_feat is not None:
             self.feature_visualizer.show(self.last_feat)
@@ -54,7 +54,7 @@ class ManualDrive(FeatureExtractionClient):
 
         state = iface.get_simulation_state()
         current_feat = self.last_feat
-        
+
         # Update visualization with current feature
         if time % 100 == 0:  # update visualization every 100ms to reduce overhead
             self.feature_visualizer.update(current_feat)
@@ -92,7 +92,9 @@ class ManualDrive(FeatureExtractionClient):
         if is_finished or is_timed_out:
             if is_finished:
                 self._total_game_time += state.race_time
-            elapsed_real_time = systime.time() - (self._episode_start_time or systime.time())
+            elapsed_real_time = systime.time() - (
+                self._episode_start_time or systime.time()
+            )
             print(
                 f"Manual episode finished: total_game_time={state.race_time}ms, real_time={elapsed_real_time:.2f}s, return={self._episode_return:.2f}, length={self._episode_length}"
             )

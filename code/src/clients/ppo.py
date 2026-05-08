@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 import time as systime
@@ -17,18 +17,12 @@ _VECTOR_FIELDS = {
     "velocity_local",
     "position_delta_local",
     "to_centerline_local",
-    "track_direction_local",
-    "future_direction_5m_local",
-    "future_direction_15m_local",
-    "future_direction_30m_local",
 }
 
 
 def _feature_dim() -> int:
-    from dataclasses import fields
-
     return sum(
-        3 if field.name in _VECTOR_FIELDS else 1 for field in fields(FeatureVector)
+        2 if field.name in _VECTOR_FIELDS else 1 for field in fields(FeatureVector)
     )
 
 
@@ -388,11 +382,15 @@ class PPOClient(BaseAgentClient):
         )
 
         # process any pending transition (reward calculation + storage)
-        self._process_pending_transition(state, current_feat, current_obs, is_finished, is_timed_out)
+        self._process_pending_transition(
+            state, current_feat, current_obs, is_finished, is_timed_out
+        )
 
         if is_finished or is_timed_out:
             # ensure final training + metrics
-            self._handle_episode_end(state, finished=is_finished, timed_out=is_timed_out)
+            self._handle_episode_end(
+                state, finished=is_finished, timed_out=is_timed_out
+            )
             # reset via base behavior
             self.on_registered(iface)
             return
@@ -410,6 +408,8 @@ class PPOClient(BaseAgentClient):
         )
 
     def _on_episode_end(self, *, finished: bool, timed_out: bool) -> None:
+        if self._episode_length == 0:
+            return
         elapsed_real_time = systime.time() - self._script_start_time
         print(
             f"Episode finished: total_game_time={self._total_game_time}ms, total_real_time={elapsed_real_time:.2f}s, "

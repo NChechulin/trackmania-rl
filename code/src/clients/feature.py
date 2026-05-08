@@ -47,11 +47,10 @@ class FeatureExtractionClient(BaseClient):
         self._cached_centerline_distance = None
         self._cached_basis = None
         self._cached_projected_center = None
-        self._cached_track_direction = None
-        self._cached_future_5m = None
-        self._cached_future_15m = None
-        self._cached_future_30m = None
         self._cache_valid_for_idx = None
+        self._cached_errors_5m = None
+        self._cached_errors_15m = None
+        self._cached_errors_30m = None
         # attempt to load track blocks for wall features
         try:
             from pygbx import Gbx, GbxType
@@ -170,26 +169,26 @@ class FeatureExtractionClient(BaseClient):
         velocity: np.ndarray,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Compute basis from world velocity vector.
-        
+
         Forward direction is derived from velocity (projected to horizontal plane).
         Right and up are computed to form an orthonormal basis.
         """
         up_world = np.array([0.0, 1.0, 0.0], dtype=float)
-        
+
         # Project velocity onto horizontal plane (remove y component)
         velocity_h = np.asarray(velocity, dtype=float)
         velocity_h[1] = 0.0
-        
+
         # Forward is the normalized horizontal velocity
         forward = self._normalize_vector(velocity_h, np.array([1.0, 0.0, 0.0]))
-        
+
         # Right is perpendicular to forward in the horizontal plane
         right = np.cross(forward, up_world)
         right = self._normalize_vector(right, np.array([0.0, 0.0, 1.0]))
-        
+
         # Up is vertical (cross(right, forward) ensures orthogonality)
         up = self._normalize_vector(np.cross(right, forward), up_world)
-        
+
         basis = np.stack([forward, right, up], axis=0)
         return basis, forward, right, up
 
@@ -256,6 +255,39 @@ class FeatureExtractionClient(BaseClient):
         direction_local = self._world_to_local(direction_world, basis)
         return self._normalize_vector(direction_local, np.array([1.0, 0.0, 0.0]))
 
+    def _compute_lookahead_errors(
+        self,
+        curr_pos: np.ndarray,
+        basis: np.ndarray,
+        centerline_distance: float,
+        lookahead: float,
+    ) -> tuple[float, float]:
+        """Compute lateral and heading errors at a given lookahead distance.
+
+        Returns:
+            (lateral_error_norm, heading_error_norm)
+        """
+        # Get the centerline point at the lookahead distance
+        future_center = self._sample_centerline_position(
+            centerline_distance + lookahead
+        )
+
+        # Compute lateral error: perpendicular distance in local frame
+        to_future_local = (
+            self._world_to_local(future_center - curr_pos, basis)
+            / _CENTERLINE_DISTANCE_SCALE
+        )
+        lateral_error = float(to_future_local[1])
+
+        # Compute heading error: direction toward the lookahead point
+        direction_world = self._normalize_vector(future_center - curr_pos, basis[0])
+        direction_local = self._world_to_local(direction_world, basis)
+        heading_error = float(
+            self._wrap_angle(np.arctan2(direction_local[1], direction_local[0])) / np.pi
+        )
+
+        return lateral_error, heading_error
+
     def _wrap_angle(self, angle: float) -> float:
         return float((angle + np.pi) % (2.0 * np.pi) - np.pi)
 
@@ -290,7 +322,7 @@ class FeatureExtractionClient(BaseClient):
         curr_pos = np.array(state.position)
         prev_pos = self.__prev_pos
         orientation = np.array(state.yaw_pitch_roll, dtype=float)
-        
+
         # Get velocity first to use as basis forward direction
         velocity_world = np.array(state.velocity, dtype=float)
         basis, _, _, _ = self._basis_from_velocity(velocity_world)
@@ -349,33 +381,26 @@ class FeatureExtractionClient(BaseClient):
 
         if use_cache:
             # Reuse cached computations for expensive lookahead calculations
-            track_direction_local = self._cached_track_direction
-            future_direction_5m_local = self._cached_future_5m
-            future_direction_15m_local = self._cached_future_15m
-            future_direction_30m_local = self._cached_future_30m
+            lateral_error_5m, heading_error_5m = self._cached_errors_5m
+            lateral_error_15m, heading_error_15m = self._cached_errors_15m
+            lateral_error_30m, heading_error_30m = self._cached_errors_30m
         else:
-            # Compute lookahead directions (expensive operations)
-            track_direction_local = self._track_direction_local(
+            # Compute lookahead errors (expensive operations)
+            lateral_error_5m, heading_error_5m = self._compute_lookahead_errors(
+                curr_pos=curr_pos,
                 basis=basis,
-                projected_center=projected_center,
-                centerline_distance=centerline_distance,
-                lookahead=1.0,
-            )
-            future_direction_5m_local = self._track_direction_local(
-                basis=basis,
-                projected_center=projected_center,
                 centerline_distance=centerline_distance,
                 lookahead=_FUTURE_LOOKAHEADS[0],
             )
-            future_direction_15m_local = self._track_direction_local(
+            lateral_error_15m, heading_error_15m = self._compute_lookahead_errors(
+                curr_pos=curr_pos,
                 basis=basis,
-                projected_center=projected_center,
                 centerline_distance=centerline_distance,
                 lookahead=_FUTURE_LOOKAHEADS[1],
             )
-            future_direction_30m_local = self._track_direction_local(
+            lateral_error_30m, heading_error_30m = self._compute_lookahead_errors(
+                curr_pos=curr_pos,
                 basis=basis,
-                projected_center=projected_center,
                 centerline_distance=centerline_distance,
                 lookahead=_FUTURE_LOOKAHEADS[2],
             )
@@ -383,17 +408,17 @@ class FeatureExtractionClient(BaseClient):
             self._cached_centerline_distance = centerline_distance
             self._cached_basis = basis
             self._cached_projected_center = projected_center
-            self._cached_track_direction = track_direction_local
-            self._cached_future_5m = future_direction_5m_local
-            self._cached_future_15m = future_direction_15m_local
-            self._cached_future_30m = future_direction_30m_local
+            self._cached_errors_5m = (lateral_error_5m, heading_error_5m)
+            self._cached_errors_15m = (lateral_error_15m, heading_error_15m)
+            self._cached_errors_30m = (lateral_error_30m, heading_error_30m)
             self._cache_valid_for_idx = min_idx
 
+        # Calculate immediate heading error using the future centerline point (next_idx)
+        # instead of the projected center for better lookahead
+        future_center_point = self._center_positions[next_idx]
+        to_future_local = self._world_to_local(future_center_point - curr_pos, basis)
         heading_error_norm = float(
-            self._wrap_angle(
-                np.arctan2(track_direction_local[1], track_direction_local[0])
-            )
-            / np.pi
+            self._wrap_angle(np.arctan2(to_future_local[1], to_future_local[0])) / np.pi
         )
 
         dt_seconds = 0.0
@@ -430,7 +455,7 @@ class FeatureExtractionClient(BaseClient):
             forward_speed_norm=forward_speed_norm,
             lateral_speed_norm=lateral_speed_norm,
             lateral_error_norm=lateral_error_norm,
-            heading_error_norm=heading_error_norm,
+            heading_error_norm=abs(heading_error_norm),
             track_progress=track_progress,
             progress_delta=progress_delta,
             acceleration_norm=acceleration_norm,
@@ -438,10 +463,12 @@ class FeatureExtractionClient(BaseClient):
             velocity_local=velocity_local,
             position_delta_local=position_delta_local,
             to_centerline_local=to_centerline_local,
-            track_direction_local=track_direction_local,
-            future_direction_5m_local=future_direction_5m_local,
-            future_direction_15m_local=future_direction_15m_local,
-            future_direction_30m_local=future_direction_30m_local,
+            lateral_error_5m=lateral_error_5m,
+            heading_error_5m=abs(heading_error_5m),
+            lateral_error_15m=lateral_error_15m,
+            heading_error_15m=abs(heading_error_15m),
+            lateral_error_30m=lateral_error_30m,
+            heading_error_30m=abs(heading_error_30m),
             # default wall features
             distance_to_left_wall=distance_to_left_wall,
             distance_to_right_wall=distance_to_right_wall,

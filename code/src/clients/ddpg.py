@@ -18,16 +18,12 @@ _VECTOR_FIELDS = {
     "velocity_local",
     "position_delta_local",
     "to_centerline_local",
-    "track_direction_local",
-    "future_direction_5m_local",
-    "future_direction_15m_local",
-    "future_direction_30m_local",
 }
 
 
 def _feature_dim() -> int:
     return sum(
-        3 if field.name in _VECTOR_FIELDS else 1 for field in fields(FeatureVector)
+        2 if field.name in _VECTOR_FIELDS else 1 for field in fields(FeatureVector)
     )
 
 
@@ -266,18 +262,19 @@ class DDPGClient(BaseAgentClient):
             )
 
     def _maybe_train_force(self, force: bool = False) -> None:
-        """Train the model. When force=True, skip learning_starts check (for episode-end training)."""
-        if not force:
-            if self._global_step <= self.learning_starts:
-                return
-            if self._global_step % self.train_frequency != 0:
-                return
+        """Run DDPG updates when an episode ends.
 
-        # Always require at least one full batch to perform training.
+        The base agent calls this hook at episode termination, so we use it to
+        perform a small burst of learning updates instead of waiting for a
+        separate training loop.
+        """
         if len(self.replay_buffer) < self.batch_size:
             return
 
-        for _ in range(self.gradient_steps):
+        updates = self.gradient_steps if force else 1
+        for _ in range(max(1, updates)):
+            if len(self.replay_buffer) < self.batch_size:
+                break
             self._train_step()
 
     def _store_transition(
@@ -303,7 +300,6 @@ class DDPGClient(BaseAgentClient):
         self._episode_return += reward
         # self._episode_length += 1
         self._global_step += 1
-        # Training only happens at episode end via _handle_episode_end()
 
     def _print_episode_summary(self, *, finished: bool, timed_out: bool) -> None:
         if self._episode_length == 0:
@@ -414,4 +410,5 @@ class DDPGClient(BaseAgentClient):
 
     def _on_episode_end(self, *, finished: bool, timed_out: bool) -> None:
         # Reuse the existing summary printer
+        self._maybe_train_force()
         self._print_episode_summary(finished=finished, timed_out=timed_out)

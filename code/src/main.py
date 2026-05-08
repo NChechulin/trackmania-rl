@@ -25,26 +25,36 @@ def main():
     )
     # action_sequence = ActionSequence.from_pickle(recording_path)
     # replay = GeneticClient(action_sequence=action_sequence, recording_path=None, simulation_speed=2.0)
-    ddpg = DDPGClient(
+    # ddpg = DDPGClient(
+    #     centerline_path=centerline_path,
+    #     track_path=track_path,
+    #     simulation_speed=3,
+    #     deterministic=False,
+    #     weights_path=Path(
+    #         r"C:\Users\chech\Documents\thesis\code\training-data\ddpg_weights_final.pt"
+    #     ),
+    #     tb_log_dir=Path(r"C:\Users\chech\Documents\thesis\code\runs\tb_logs_ddpg"),
+    # )
+    ppo = PPOClient(
         centerline_path=centerline_path,
         track_path=track_path,
         simulation_speed=3,
         deterministic=False,
         weights_path=Path(
-            r"C:\Users\chech\Documents\thesis\code\training-data\ddpg_weights_final.pt"
+            r"C:\Users\chech\Documents\thesis\code\training-data\ppo_weights_final.pt"
         ),
-        tb_log_dir=Path(r"C:\Users\chech\Documents\thesis\code\runs\tb_logs_ddpg"),
+        tb_log_dir=Path(r"C:\Users\chech\Documents\thesis\code\runs\tb_logs_ppo"),
     )
     # ppo = PPOClient(...)
     # road = RoadClient(simulation_speed=1.0)
     # feat = FeatureExtractionClient(centerline_path=centerline_path, track_path=track_path, simulation_speed=1)
 
-    manual = ManualDrive(
-        centerline_path=centerline_path,
-        track_path=track_path,
-        simulation_speed=1.0,
-        max_episode_time_ms=1_000_000,  # effectively disable time limit for manual driving
-    )
+    # manual = ManualDrive(
+    #     centerline_path=centerline_path,
+    #     track_path=track_path,
+    #     simulation_speed=1.0,
+    #     max_episode_time_ms=1_000_000,  # effectively disable time limit for manual driving
+    # )
 
     # record = RecordClient(
     #     output_path=Path(
@@ -54,7 +64,7 @@ def main():
     # )
 
     run_client(
-        manual,
+        ppo,
         server_name,
     )
 

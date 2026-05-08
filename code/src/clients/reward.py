@@ -17,27 +17,55 @@ class RewardConfig:
     )
     speed_scale: float = 0.08  # how much to reward forward speed (in normalized units)
     lateral_error_scale: float = (
-        0.05  # how much to penalize lateral offset from centerline (in normalized units)
+        0.3  # how much to penalize lateral offset from centerline (in normalized units)
     )
     heading_error_scale: float = (
-        0.05  # how much to penalize heading error compared to track direction (in normalized units)
+        0.5  # how much to penalize heading error compared to track direction (in normalized units)
     )
-    
-    gas_reward_scale: float = 0.08 # how much to reward pressing the gas (in normalized units)
-    brake_penalty_scale: float = 0.12 # how much to penalize pressing the brake (in normalized units)
-    slow_brake_speed_threshold: float = 0.15 # speed (in normalized units) below which braking starts to incur an additional penalty
-    slow_brake_penalty_scale: float = 0.04 # additional penalty scale for braking at very low speeds, scaled by how close the speed is to zero (in normalized units)
-    stuck_speed_threshold: float = 0.04 # speed below which the car is considered potentially stuck (in normalized units)
-    stuck_progress_threshold: float = 1e-7 # progress change below which the car is considered potentially stuck (in normalized units)
-    stuck_warmup_steps: int = 100 # number of consecutive steps below the stuck thresholds before applying a penalty
-    stuck_penalty_scale: float = 0.008 # how much to penalize being stuck (in normalized units), scaled by the number of consecutive stuck steps beyond the warmup
-    stuck_penalty_cap: float = 0.05 # maximum penalty for being stuck (in normalized units)
-    steer_flip_deadzone: float = 0.15 # minimum absolute steer value to consider for steer flip penalty (in normalized units)
-    steer_flip_penalty: float = 0.05 # penalty for flipping steer direction abruptly (in normalized units)
-    off_track_penalty_scale: float = 0.55 # how much to penalize being off-track, based on distance to walls (in normalized units)
-    terminal_bonus: float = 5.0 # bonus for completing the track (in normalized units)
-    touching_wall_penalty: float = 0.2 # penalty for touching either wall (in normalized units)
-    outside_track_penalty: float = 0.5 # penalty for being outside the track (in normalized units), determined by both left and right wall distances being very small (indicating likely off-track or in grass)
+
+    gas_reward_scale: float = (
+        0.08  # how much to reward pressing the gas (in normalized units)
+    )
+    brake_penalty_scale: float = (
+        0.12  # how much to penalize pressing the brake (in normalized units)
+    )
+    slow_brake_speed_threshold: float = (
+        0.15  # speed (in normalized units) below which braking starts to incur an additional penalty
+    )
+    slow_brake_penalty_scale: float = (
+        0.04  # additional penalty scale for braking at very low speeds, scaled by how close the speed is to zero (in normalized units)
+    )
+    stuck_speed_threshold: float = (
+        0.04  # speed below which the car is considered potentially stuck (in normalized units)
+    )
+    stuck_progress_threshold: float = (
+        1e-7  # progress change below which the car is considered potentially stuck (in normalized units)
+    )
+    stuck_warmup_steps: int = (
+        100  # number of consecutive steps below the stuck thresholds before applying a penalty
+    )
+    stuck_penalty_scale: float = (
+        0.008  # how much to penalize being stuck (in normalized units), scaled by the number of consecutive stuck steps beyond the warmup
+    )
+    stuck_penalty_cap: float = (
+        0.05  # maximum penalty for being stuck (in normalized units)
+    )
+    steer_flip_deadzone: float = (
+        0.15  # minimum absolute steer value to consider for steer flip penalty (in normalized units)
+    )
+    steer_flip_penalty: float = (
+        0.05  # penalty for flipping steer direction abruptly (in normalized units)
+    )
+    off_track_penalty_scale: float = (
+        0.55  # how much to penalize being off-track, based on distance to walls (in normalized units)
+    )
+    terminal_bonus: float = 5.0  # bonus for completing the track (in normalized units)
+    touching_wall_penalty: float = (
+        0.2  # penalty for touching either wall (in normalized units)
+    )
+    outside_track_penalty: float = (
+        0.5  # penalty for being outside the track (in normalized units), determined by both left and right wall distances being very small (indicating likely off-track or in grass)
+    )
 
 
 class TrackRewardCalculator:

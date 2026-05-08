@@ -116,7 +116,11 @@ class FeatureVectorVisualizer:
 
                 # Value label
                 value_label = tk.Label(
-                    feature_frame, text=f"{value:.4f}", width=12, anchor="w", font=("Arial", 9)
+                    feature_frame,
+                    text=f"{value:.4f}",
+                    width=12,
+                    anchor="w",
+                    font=("Arial", 9),
                 )
                 value_label.pack(side=tk.LEFT, padx=5)
                 self.value_labels[key] = value_label
@@ -145,7 +149,7 @@ class FeatureVectorVisualizer:
                     bool_text = "ON" if value else "OFF"
                     bool_color = "lightgreen" if value else "lightcoral"
                     self.bool_labels[key].config(text=bool_text, bg=bool_color)
-            
+
             # Update numeric progress bars and labels
             elif isinstance(value, (int, float)):
                 if key in self.progress_bars:
@@ -196,10 +200,12 @@ if __name__ == "__main__":
         velocity_local=np.array([0.5, 0.0, 0.1]),
         position_delta_local=np.array([0.1, 0.0, 0.02]),
         to_centerline_local=np.array([0.05, 0.0, -0.1]),
-        track_direction_local=np.array([1.0, 0.0, 0.0]),
-        future_direction_5m_local=np.array([0.98, 0.0, 0.2]),
-        future_direction_15m_local=np.array([0.9, 0.0, 0.4]),
-        future_direction_30m_local=np.array([0.8, 0.0, 0.6]),
+        lateral_error_5m=-0.15,
+        heading_error_5m=0.12,
+        lateral_error_15m=-0.1,
+        heading_error_15m=0.08,
+        lateral_error_30m=-0.05,
+        heading_error_30m=0.03,
         distance_to_left_wall=5.0,
         distance_to_right_wall=4.5,
         is_touching_left_wall=False,
