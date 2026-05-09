@@ -110,6 +110,7 @@ class DDPGClient(BaseAgentClient):
         simulation_speed: float = 1.0,
         deterministic: bool = False,
         weights_path: Path | None = None,
+        save_every_n_env_steps: int = 10_000,
         device: str | None = None,
         max_episode_time_ms: int = 45_000,
         tb_log_dir: Path | None = None,
@@ -129,12 +130,14 @@ class DDPGClient(BaseAgentClient):
         self.tau = 0.005
         self.learning_rate = 3e-4
         self.buffer_size = int(5e5)
-        self.batch_size = 1024
-        self.exploration_noise = 0.2
+        self.batch_size = 256
+        self.exploration_noise = 0.1
         self.learning_starts = 9_000
-        self.policy_frequency = 1
+        self.train_frequency = 5
+        self.actor_train_every_n_env_steps = 5
         self.gradient_steps = 2
-        self.print_every_updates = 1
+        self.print_every_updates = 50
+        self.save_every_n_env_steps = max(1, int(save_every_n_env_steps))
 
         obs_dim = _feature_dim()
         action_dim = 2
@@ -210,15 +213,14 @@ class DDPGClient(BaseAgentClient):
 
         qf_values = self.qf(observations, actions).view(-1)
         qf_loss = F.mse_loss(qf_values, next_q_value)
-        self._last_q_loss = float(qf_loss.item())
-        self._last_q_value = float(qf_values.mean().item())
-
         self.q_optimizer.zero_grad()
         qf_loss.backward()
         self.q_optimizer.step()
+        self._last_q_loss = float(qf_loss.item())
+        self._last_q_value = float(qf_values.mean().item())
 
         actor_loss_value = None
-        if self._global_step % self.policy_frequency == 0:
+        if self._global_step % self.actor_train_every_n_env_steps == 0:
             actor_loss = -self.qf(observations, self.actor(observations)).mean()
             self.actor_optimizer.zero_grad()
             actor_loss.backward()
@@ -240,8 +242,6 @@ class DDPGClient(BaseAgentClient):
                 )
 
         self._update_count += 1
-        if self.weights_path is not None and self._update_count % 500 == 0:
-            self._save_weights(self.weights_path)
 
         if (
             self._update_count % self.print_every_updates == 0
@@ -271,6 +271,28 @@ class DDPGClient(BaseAgentClient):
         if len(self.replay_buffer) < self.batch_size:
             return
 
+        if self._global_step < self.learning_starts:
+            return
+
+        if self._global_step % self.train_frequency != 0 and not force:
+            return
+
+        updates = self.gradient_steps if force else 1
+        for _ in range(max(1, updates)):
+            if len(self.replay_buffer) < self.batch_size:
+                break
+            self._train_step()
+
+    def _maybe_train(self, force: bool = False) -> None:
+        if len(self.replay_buffer) < self.batch_size:
+            return
+
+        if not force and self._global_step < self.learning_starts:
+            return
+
+        if self._global_step % self.train_frequency != 0 and not force:
+            return
+
         updates = self.gradient_steps if force else 1
         for _ in range(max(1, updates)):
             if len(self.replay_buffer) < self.batch_size:
@@ -297,9 +319,15 @@ class DDPGClient(BaseAgentClient):
             done=done,
         )
 
-        self._episode_return += reward
-        # self._episode_length += 1
         self._global_step += 1
+
+        if (
+            self.weights_path is not None
+            and self._global_step % self.save_every_n_env_steps == 0
+        ):
+            self._save_weights(self.weights_path)
+
+        self._maybe_train()
 
     def _print_episode_summary(self, *, finished: bool, timed_out: bool) -> None:
         if self._episode_length == 0:
@@ -410,5 +438,4 @@ class DDPGClient(BaseAgentClient):
 
     def _on_episode_end(self, *, finished: bool, timed_out: bool) -> None:
         # Reuse the existing summary printer
-        self._maybe_train_force()
         self._print_episode_summary(finished=finished, timed_out=timed_out)

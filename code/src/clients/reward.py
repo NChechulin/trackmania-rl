@@ -17,7 +17,7 @@ class RewardConfig:
     )
     speed_scale: float = 0.08  # how much to reward forward speed (in normalized units)
     lateral_error_scale: float = (
-        0.3  # how much to penalize lateral offset from centerline (in normalized units)
+        0.2  # how much to penalize lateral offset from centerline (in normalized units)
     )
     heading_error_scale: float = (
         0.5  # how much to penalize heading error compared to track direction (in normalized units)
@@ -45,10 +45,10 @@ class RewardConfig:
         100  # number of consecutive steps below the stuck thresholds before applying a penalty
     )
     stuck_penalty_scale: float = (
-        0.008  # how much to penalize being stuck (in normalized units), scaled by the number of consecutive stuck steps beyond the warmup
+        0.8  # how much to penalize being stuck (in normalized units), scaled by the number of consecutive stuck steps beyond the warmup
     )
     stuck_penalty_cap: float = (
-        0.05  # maximum penalty for being stuck (in normalized units)
+        1.0  # maximum penalty for being stuck (in normalized units)
     )
     steer_flip_deadzone: float = (
         0.15  # minimum absolute steer value to consider for steer flip penalty (in normalized units)
@@ -57,14 +57,22 @@ class RewardConfig:
         0.05  # penalty for flipping steer direction abruptly (in normalized units)
     )
     off_track_penalty_scale: float = (
-        0.55  # how much to penalize being off-track, based on distance to walls (in normalized units)
+        0.9  # how much to penalize being off-track, based on distance to walls (in normalized units)
     )
-    terminal_bonus: float = 5.0  # bonus for completing the track (in normalized units)
+    terminal_bonus: float = (
+        500.0  # bonus for completing the track (in normalized units)
+    )
     touching_wall_penalty: float = (
         0.2  # penalty for touching either wall (in normalized units)
     )
     outside_track_penalty: float = (
-        0.5  # penalty for being outside the track (in normalized units), determined by both left and right wall distances being very small (indicating likely off-track or in grass)
+        2.0  # penalty for being outside the track (in normalized units), determined by both left and right wall distances being very small (indicating likely off-track or in grass)
+    )
+    time_penalty_per_step: float = (
+        0.001  # penalty per step to discourage unnecessary steps and encourage finishing quickly (in normalized units)
+    )
+    time_bonus_scale: float = (
+        2500  # scales the terminal bonus based on completion time efficiency (in normalized units)
     )
 
 
@@ -174,8 +182,15 @@ class TrackRewardCalculator:
             ):
                 reward -= self.config.steer_flip_penalty
 
+        # Per-step time penalty to discourage unnecessary steps
+        reward -= self.config.time_penalty_per_step
+
         if done:
-            reward += self.config.terminal_bonus
+            # Terminal bonus + time-based bonus (faster completion = larger bonus)
+            time_efficiency = 1.0 - (current_time_ms / 45_000.0)
+            time_efficiency = max(0.0, time_efficiency)  # clamp to [0, 1]
+            time_based_bonus = time_efficiency * self.config.time_bonus_scale
+            reward += self.config.terminal_bonus + time_based_bonus
 
         self._prev_action = action
-        return float(np.clip(float(reward) / 100.0, -0.05, 0.05))
+        return float(np.clip(float(reward) / 100.0, -1, 1e9))
