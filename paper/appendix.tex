@@ -2,4 +2,269 @@
 
 \appendix
 
-% \section{Пример секции аппендикса}
+\section{Детали вычисления признаков}
+\label{sec:feature-details}
+
+В этом приложении приведено полное формальное описание вычисления признаков, используемых в векторе наблюдений агента.
+Обозначения и реализация соответствуют файлу \texttt{code/src/clients/feature.py}.
+
+\subsection{Обозначения и константы нормализации}
+
+Пусть в момент времени $t$ из симулятора получено состояние:
+\[
+\mathbf{p}_t=(x_t,y_t,z_t),\quad
+\mathbf{v}_t=(v^x_t,v^y_t,v^z_t),\quad
+\psi_t=\text{угол рыскания}_t,
+\]
+где $\mathbf{p}_t$ --- позиция автомобиля, $\mathbf{v}_t$ --- скорость в мировых координатах, $\psi_t$ --- угол рыскания.
+
+Используются константы:
+\[
+S_v=300,\quad S_{\Delta p}=5,\quad S_c=25,\quad
+\mathcal{L}=\{5,15,30\}\text{ м}.
+\]
+
+Центральная линия трассы задана дискретно точками $\mathbf{c}_i$ и накопленными длинами дуги $d_i$.
+
+\subsection{Локальный базис автомобиля}
+
+Базис строится по горизонтальной компоненте скорости:
+\[
+\mathbf{v}^{\mathrm{hor}}_t=(v^x_t,0,v^z_t),\quad
+\hat{\mathbf{f}}_t=\mathrm{norm}(\mathbf{v}^{\mathrm{hor}}_t),
+\]
+\[
+\hat{\mathbf{u}}_{\mathrm{world}}=(0,1,0),\quad
+\hat{\mathbf{r}}_t=\mathrm{norm}(\hat{\mathbf{f}}_t\times\hat{\mathbf{u}}_{\mathrm{world}}),\quad
+\hat{\mathbf{u}}_t=\mathrm{norm}(\hat{\mathbf{r}}_t\times\hat{\mathbf{f}}_t).
+\]
+
+Если норма вектора близка к нулю, используется резервное направление из кода.
+
+Для перевода мирового вектора $\mathbf{q}$ в локальные координаты:
+\[
+\mathbf{q}_{\mathrm{plane}}=\mathbf{q}-\hat{\mathbf{u}}_t(\hat{\mathbf{u}}_t\cdot\mathbf{q}),
+\]
+\[
+\mathrm{world2local}(\mathbf{q})=
+\begin{bmatrix}
+\hat{\mathbf{f}}_t\cdot\mathbf{q}_{\mathrm{plane}}\\
+\hat{\mathbf{r}}_t\cdot\mathbf{q}_{\mathrm{plane}}\\
+\hat{\mathbf{u}}_t\cdot\mathbf{q}
+\end{bmatrix}.
+\]
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=1.0,>=stealth]
+	\draw[->,thick] (-0.3,0) -- (4.7,0) node[below] {$x$ (мир)};
+	\draw[->,thick] (0,-0.3) -- (0,3.6) node[left] {$z$ (мир)};
+
+	\coordinate (P) at (1.2,1.0);
+	\coordinate (C) at (2.6,1.6);
+	\coordinate (F5) at (3.3,2.0);
+	\coordinate (F15) at (4.0,2.5);
+
+	\filldraw[black] (P) circle (1.6pt) node[below left] {$\mathbf{p}_t$};
+	\filldraw[black] (C) circle (1.6pt) node[above right] {$\mathbf{c}_{\mathrm{proj}}$};
+	\filldraw[black] (F5) circle (1.3pt) node[above left] {$\mathbf{c}_{+5}$};
+	\filldraw[black] (F15) circle (1.3pt) node[above right] {$\mathbf{c}_{+15}$};
+
+	\draw[thick,blue] (0.4,0.7) .. controls (1.6,1.2) and (2.4,1.5) .. (4.4,2.8);
+	\node[blue] at (3.9,3.1) {центральная линия};
+
+	\draw[->,very thick,red] (P) -- ++(1.2,0.2) node[below right] {$\hat{\mathbf{f}}_t$};
+	\draw[->,very thick,orange] (P) -- ++(0.1,1.0) node[right] {$\hat{\mathbf{r}}_t$};
+
+	\draw[dashed] (P) -- (C);
+	\draw[dashed] (P) -- (F5);
+	\draw[dashed] (P) -- (F15);
+\end{tikzpicture}
+\caption{Геометрия вычисления ошибок относительно центральной линии}
+\end{figure}
+
+Латеральная ошибка определяется как проекция вектора рассогласования на ось $\hat{\mathbf{r}}_t$ локального базиса автомобиля.
+
+\subsection{Проекция на среднюю линию трассы и прогресс по трассе}
+
+1. Находится ближайший индекс $i^*$ центральной линии посредством локального поиска вокруг предыдущего индекса; при большом рассогласовании используется глобальный поиск.
+
+2. Для сегментов $(i^*-1,i^*)$ и $(i^*,i^*+1)$ рассматривается ортогональная проекция:
+\[
+\mathbf{p}_{\mathrm{proj}}=\mathbf{a}+\tau(\mathbf{b}-\mathbf{a}),\quad
+\tau=\mathrm{clip}\left(\frac{(\mathbf{p}_t-\mathbf{a})\cdot(\mathbf{b}-\mathbf{a})}{\|\mathbf{b}-\mathbf{a}\|^2},0,1\right).
+\]
+
+3. Выбирается проекция с минимальным расстоянием до автомобиля; её длина дуги:
+\[
+d_t=d_i+\tau(d_j-d_i).
+\]
+
+4. Нормированный прогресс:
+\[
+\mathrm{track\_progress}_t=\frac{d_t}{d_{\max}}.
+\]
+
+\subsection{Подробное описание всех признаков}
+
+\begin{enumerate}
+	\item \texttt{speed\_norm}:
+	\[
+	\frac{\mathrm{display\_speed}_t}{S_v}.
+	\]
+
+	\item \texttt{speed\_ema\_norm}:
+	\[
+	\mathrm{ema}_t=0.99\,\mathrm{ema}_{t-1}+0.01\,\mathrm{speed\_norm}_t.
+	\]
+
+	\item \texttt{forward\_speed\_norm}:
+	\[
+	\left(\frac{\mathrm{world2local}(\mathbf{v}_t)}{S_v}\right)_x.
+	\]
+
+	\item \texttt{lateral\_speed\_norm}:
+	\[
+	\left(\frac{\mathrm{world2local}(\mathbf{v}_t)}{S_v}\right)_y.
+	\]
+
+	\item \texttt{lateral\_error\_norm}:
+	\[
+	\left(\frac{\mathrm{world2local}(\mathbf{c}_{\mathrm{proj}}-\mathbf{p}_t)}{S_c}\right)_y.
+	\]
+
+	\item \texttt{heading\_error\_norm}:
+	\[
+	\left|\frac{\mathrm{wrap}\!\left(\arctan2\!\left((\mathbf{u}_{\mathrm{next}})_y,(\mathbf{u}_{\mathrm{next}})_x\right)\right)}{\pi}\right|,
+	\]
+	где $\mathbf{u}_{\mathrm{next}}=\mathrm{world2local}(\mathbf{c}_{\mathrm{next}}-\mathbf{p}_t)$, а
+	\[
+	\mathrm{wrap}(\alpha)=((\alpha+\pi)\bmod 2\pi)-\pi.
+	\]
+
+	\item \texttt{track\_progress}:
+	\[
+	\frac{d_t}{d_{\max}}.
+	\]
+
+	\item \texttt{progress\_delta}:
+	\[
+	\mathrm{track\_progress}_t-\mathrm{track\_progress}_{t-1}.
+	\]
+
+	\item \texttt{acceleration\_norm}:
+	\[
+	\frac{\mathrm{speed\_norm}_t-\mathrm{speed\_norm}_{t-1}}{\Delta t},
+	\]
+	если $\Delta t>10^{-6}$, иначе $0$.
+
+	\item \texttt{angular\_velocity\_norm}:
+	\[
+	\frac{\mathrm{wrap}(\psi_t-\psi_{t-1})}{\Delta t\,\pi},
+	\]
+	если $\Delta t>10^{-6}$, иначе $0$.
+
+	\item \texttt{velocity\_local}:
+	\[
+	\frac{\mathrm{world2local}(\mathbf{v}_t)}{S_v}.
+	\]
+
+	\item \texttt{position\_delta\_local}:
+	\[
+	\frac{\mathrm{world2local}(\mathbf{p}_t-\mathbf{p}_{t-1})}{S_{\Delta p}}.
+	\]
+
+	\item \texttt{to\_centerline\_local}:
+	\[
+	\frac{\mathrm{world2local}(\mathbf{c}_{\mathrm{proj}}-\mathbf{p}_t)}{S_c}.
+	\]
+
+	\item \texttt{lateral\_error\_5m}:
+	\[
+	\left(\frac{\mathrm{world2local}(\mathbf{c}_{+5}-\mathbf{p}_t)}{S_c}\right)_y.
+	\]
+
+	\item \texttt{heading\_error\_5m}:
+	\[
+	\left|\frac{\mathrm{wrap}(\arctan2((\tilde{\mathbf{u}}_{+5})_y,(\tilde{\mathbf{u}}_{+5})_x))}{\pi}\right|.
+	\]
+
+	\item \texttt{lateral\_error\_15m}:
+	\[
+	\left(\frac{\mathrm{world2local}(\mathbf{c}_{+15}-\mathbf{p}_t)}{S_c}\right)_y.
+	\]
+
+	\item \texttt{heading\_error\_15m}:
+	\[
+	\left|\frac{\mathrm{wrap}(\arctan2((\tilde{\mathbf{u}}_{+15})_y,(\tilde{\mathbf{u}}_{+15})_x))}{\pi}\right|.
+	\]
+
+	\item \texttt{lateral\_error\_30m}:
+	\[
+	\left(\frac{\mathrm{world2local}(\mathbf{c}_{+30}-\mathbf{p}_t)}{S_c}\right)_y.
+	\]
+
+	\item \texttt{heading\_error\_30m}:
+	\[
+	\left|\frac{\mathrm{wrap}(\arctan2((\tilde{\mathbf{u}}_{+30})_y,(\tilde{\mathbf{u}}_{+30})_x))}{\pi}\right|.
+	\]
+
+	\item \texttt{distance\_to\_left\_wall}:
+	\[
+	d^{\mathrm{left}}_t.
+	\]
+
+	\item \texttt{distance\_to\_right\_wall}:
+	\[
+	d^{\mathrm{right}}_t.
+	\]
+
+	\item \texttt{is\_touching\_left\_wall}:
+	\[
+	\mathbf{1}\{d^{\mathrm{left}}_t<10^{-2}\}.
+	\]
+
+	\item \texttt{is\_touching\_right\_wall}:
+	\[
+	\mathbf{1}\{d^{\mathrm{right}}_t<10^{-2}\}.
+	\]
+\end{enumerate}
+
+Если дорожная геометрия недоступна, то $d^{\mathrm{left}}_t=d^{\mathrm{right}}_t=0$, и оба индикатора касания принимают значение $1$.
+
+\subsection{Упреждающие точки и интерполяция}
+
+Точка центральной линии на расстоянии $d_t+\ell$ вычисляется линейной интерполяцией по массивам $(d_i,c_i^x)$, $(d_i,c_i^y)$ и $(d_i,c_i^z)$ с ограничением диапазона:
+\[
+\hat d=\mathrm{clip}(d_t+\ell, d_0, d_{\max}),\quad
+\mathbf{c}_{+\ell}=\mathrm{interp}(\hat d).
+\]
+
+Для вычисления упреждающих ошибок используются расстояния $\ell\in\{5,15,30\}$ метров.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=8mm and 11mm,>=stealth]
+	\tikzstyle{blk}=[draw,rounded corners,align=center,minimum width=3.5cm,minimum height=8mm]
+
+	\node[blk] (state) {Состояние симулятора\\$\mathbf{p}_t,\mathbf{v}_t,\psi_t,\mathrm{display\_speed}_t$};
+	\node[blk,below=of state] (basis) {Локальный базис\\$\hat{\mathbf{f}}_t,\hat{\mathbf{r}}_t,\hat{\mathbf{u}}_t$};
+	\node[blk,below left=of basis] (track) {Центральная линия\\$d_t,\mathbf{c}_{\mathrm{proj}},\mathbf{c}_{+5,+15,+30}$};
+	\node[blk,below right=of basis] (dyn) {Динамика\\скорости, ускорение,\\угловая скорость,\\экспоненциальное сглаживание};
+	\node[blk,below=18mm of basis] (feat) {Формирование \texttt{FeatureVector}};
+
+	\draw[->,thick] (state) -- (basis);
+	\draw[->,thick] (state) -- (track);
+	\draw[->,thick] (basis) -- (track);
+	\draw[->,thick] (state) -- (dyn);
+	\draw[->,thick] (basis) -- (dyn);
+	\draw[->,thick] (track) -- (feat);
+	\draw[->,thick] (dyn) -- (feat);
+	\draw[->,thick] (basis) -- (feat);
+\end{tikzpicture}
+\caption{Конвейер вычисления признаков на каждом шаге симуляции}
+\end{figure}
+
+\subsection{Подготовка вектора для нейросети}
+
+При распаковке в плоский вектор методами \texttt{to\_flat\_dict} и \texttt{to\_flat\_numpy} у векторных полей длины 3 сохраняются только компоненты $x$ и $z$, тогда как компонент $y$ опускается как менее информативный в данной постановке. Скалярные поля, включая индикаторы касания стен, приводятся к типу \texttt{float}.
