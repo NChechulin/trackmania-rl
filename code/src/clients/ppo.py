@@ -149,8 +149,6 @@ class PPOClient(BaseAgentClient):
         if self.weights_path is not None and self.weights_path.exists():
             self._load_weights(self.weights_path)
 
-    # on_registered/on_deregistered handled by BaseAgentClient
-
     def _feature_to_obs(self, feat: FeatureVector) -> np.ndarray:
         return feat.to_flat_numpy(dtype=np.float32)
 
@@ -309,6 +307,29 @@ class PPOClient(BaseAgentClient):
         explained_variance = self._explained_variance(returns, values)
         self._update_count += 1
 
+        # Publish TD-error and value statistics to aid stability analysis.
+        try:
+            td_errors = (returns - values).cpu().numpy()
+            value_mean = (
+                float(values.mean().cpu().numpy()) if values.numel() > 0 else 0.0
+            )
+            value_std = float(values.std().cpu().numpy()) if values.numel() > 0 else 0.0
+            if self.writer is not None:
+                self.writer.add_scalar(
+                    "train/td_error_mean", float(td_errors.mean()), self._update_count
+                )
+                self.writer.add_scalar(
+                    "train/td_error_std", float(td_errors.std()), self._update_count
+                )
+                self.writer.add_scalar(
+                    "train/value_mean", float(value_mean), self._update_count
+                )
+                self.writer.add_scalar(
+                    "train/value_std", float(value_std), self._update_count
+                )
+        except Exception:
+            pass
+
         if self.weights_path is not None:
             self._save_weights(self.weights_path)
 
@@ -368,7 +389,7 @@ class PPOClient(BaseAgentClient):
             return
         if time < 0 or self.last_feat is None:
             iface.set_input_state(
-                accelerate=True,
+                gas=-65536,
                 sim_clear_buffer=True,
             )
             return
@@ -376,6 +397,11 @@ class PPOClient(BaseAgentClient):
         state = iface.get_simulation_state()
         current_feat = self.last_feat
         current_obs = self._feature_to_obs(current_feat)
+
+        # Check for progress stall using base class helper
+        current_progress = float(current_feat.track_progress)
+        is_stalled = self._check_for_progress_stall(current_progress, state.race_time)
+
         is_finished = bool(self.finished and state.race_time == self.finish_time)
         is_timed_out = bool(
             state.race_time >= self.max_episode_time_ms and not is_finished
@@ -383,13 +409,24 @@ class PPOClient(BaseAgentClient):
 
         # process any pending transition (reward calculation + storage)
         self._process_pending_transition(
-            state, current_feat, current_obs, is_finished, is_timed_out
+            state,
+            current_feat,
+            current_obs,
+            is_finished or is_stalled,
+            is_timed_out or is_stalled,
         )
 
-        if is_finished or is_timed_out:
+        # Apply penalty for early stop due to stall
+        if is_stalled:
+            self._apply_early_stop_penalty()
+
+        if is_finished or is_timed_out or is_stalled:
             # ensure final training + metrics
             self._handle_episode_end(
-                state, finished=is_finished, timed_out=is_timed_out
+                state,
+                finished=is_finished,
+                timed_out=(is_timed_out or is_stalled),
+                stalled=is_stalled,
             )
             # reset via base behavior
             self.on_registered(iface)
@@ -411,7 +448,14 @@ class PPOClient(BaseAgentClient):
         if self._episode_length == 0:
             return
         elapsed_real_time = systime.time() - self._script_start_time
+        if finished:
+            status = "FINISHED"
+        elif self._is_episode_stalled:
+            status = "STALLED (no progress for 3s)"
+        else:
+            status = "TIMEOUT"
+        flag = "EVAL" if self.deterministic else "TRAIN"
         print(
-            f"Episode finished: total_game_time={self._total_game_time}ms, total_real_time={elapsed_real_time:.2f}s, "
+            f"[{flag}] Episode {status}: real_time={elapsed_real_time:.2f}s, "
             f"return={self._episode_return:.2f}, length={self._episode_length}"
         )

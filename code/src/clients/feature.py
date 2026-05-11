@@ -476,6 +476,14 @@ class FeatureExtractionClient(BaseClient):
             is_touching_right_wall=(distance_to_right_wall < 1e-2) * 1.0,
         )
 
+        # were outside the track
+        if (
+            self.last_feat.is_touching_left_wall
+            and self.last_feat.is_touching_right_wall
+        ):
+            self.last_feat.progress_delta = -self.last_feat.track_progress
+            self.last_feat.track_progress = 0.0
+
         # compute wall features if road data available
 
         # if time % 500 == 0:

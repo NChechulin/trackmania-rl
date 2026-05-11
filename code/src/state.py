@@ -4,8 +4,10 @@ import pickle
 import pandas as pd
 from tminterface.interface import SimStateData
 
-INT16_MAX = 65536
+INT16_MAX = 2**15 - 1
+GAS_BIAS = 0.1
 EPS = 1e-4
+SAFE_ZONE = 0.5
 
 
 @dataclass
@@ -20,15 +22,15 @@ class InputState:
     def to_tm_input(self) -> dict:
         return {
             "steer": self.__rescale_float(self.steer),
-            "gas": self.__rescale_float(-self.gas),  # gas is negative in TM
+            "gas": self.__rescale_float(-self.gas - GAS_BIAS),  # gas is negative in TM
         }
 
     def to_binary_tm_input(self) -> dict:
         return {
-            "accelerate": self.gas > EPS,
-            "brake": self.gas < -EPS,
-            "left": self.steer < -EPS,
-            "right": self.steer > EPS,
+            "accelerate": self.gas > SAFE_ZONE,
+            "brake": self.gas < -SAFE_ZONE,
+            "left": self.steer < -SAFE_ZONE,
+            "right": self.steer > SAFE_ZONE,
         }
 
     @staticmethod

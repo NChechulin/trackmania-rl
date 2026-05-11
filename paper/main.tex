@@ -17,24 +17,30 @@
 \newpage
 \section*{Аннотация}
 
-Цель работы --- исследовать и сравнить эффективность различных алгоритмов обучения с подкреплением (Reinforcement Learning, RL) при решении задач автономного управления в игровой среде TrackMania.
-В ходе исследования планируется реализовать и обучить несколько RL-агентов с использованием современных алгоритмов (например, DQN, PPO, SAC и др.), а также провести их сравнительный анализ по ключевым метрикам производительности, таким как скорость прохождения трассы, стабильность поведения и способность к обобщению. Результаты работы позволят оценить применимость различных подходов обучения с подкреплением для задач управления в динамических и частично наблюдаемых средах.
+Цель работы --- исследовать применимость современных алгоритмов обучения с подкреплением (Reinforcement Learning, RL) к задаче автономного управления гоночным автомобилем в среде TrackMania Nations Forever.
+В работе реализован единый экспериментальный протокол для сравнения алгоритмов DDPG, TD3, PPO, SAC и A3C в одинаковых условиях наблюдения, вознаграждения и ограничения длительности эпизода.
+Проведен анализ результатов по совокупности метрик, отражающих как итоговую результативность прохождения трассы, так и устойчивость и плавность управления.
+Полученные результаты показывают, что наилучшее качество в данной постановке демонстрирует SAC, тогда как DDPG заметно уступает остальным методам; для A3C, PPO и TD3 наблюдается промежуточное поведение, в целом согласующееся с выводами литературного обзора.
+Практическая значимость работы состоит в сравнительной оценке алгоритмов RL на задаче, где одновременно присутствуют непрерывное управление, частичная наблюдаемость и высокая чувствительность к ошибкам траектории.
 
 \section*{Abstract}
 
-The purpose of the work is to investigate and compare the effectiveness of various Reinforcement Learning (RL) algorithms in solving autonomous control tasks in the TrackMania gaming environment.
-During the research, it is planned to implement and train several RL agents using modern algorithms (for example, DQN, PPO, SAC, etc.), as well as conduct comparative analysis on key performance metrics such as track speed, behavior stability, and generalization ability.
-The results of the work will evaluate the applicability of various RL approaches to management tasks in dynamic and partially observable environments.
+The purpose of this work is to investigate the applicability of modern Reinforcement Learning (RL) algorithms to the autonomous driving task in the TrackMania Nations Forever environment.
+The study implements a unified experimental protocol for comparing DDPG, TD3, PPO, SAC, and A3C under identical observation, reward, and episode-length conditions.
+The algorithms are evaluated using a set of metrics that capture both final track performance and the stability and smoothness of control.
+The obtained results show that SAC achieves the best performance in this setting, while DDPG lags behind the other methods; A3C, PPO, and TD3 exhibit intermediate behavior that is broadly consistent with the literature review.
+The practical value of the work lies in a comparative assessment of RL algorithms on a task that combines continuous control, partial observability, and strong sensitivity to trajectory errors.
 
 \addcontentsline{toc}{section}{Аннотация}
 
 \section*{Ключевые слова}
-Глубинное обучение, Обучение с подкреплением.
+Глубинное обучение, Обучение с подкреплением, DDPG, TD3, PPO, SAC, A3C, Непрерывное Управление.
 \pagebreak
 
 \include{introduction.tex}
 \include{lit-review.tex}
 \include{our_research.tex}
+\include{conclusion.tex}
 
 \newpage
 \printbibliography[heading=bibintoc]

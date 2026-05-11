@@ -1,0 +1,103 @@
+Category-Level Performance Summary
+====================================================================================================
+
+Performance
+----------------------------------------------------------------------------------------------------
+  episode/return                           | A3C:     312.44 | DDPG:     228.17 | PPO:     274.83 | SAC:     301.26 | TD3:     289.71
+  episode/mean_step_reward                 | A3C:       0.11 | DDPG:       0.07 | PPO:      0.09 | SAC:      0.10 | TD3:      0.09
+  eval/mean_reward                         | A3C:     338.12 | DDPG:     244.56 | PPO:     301.41 | SAC:     326.77 | TD3:     315.09
+  eval/max_reward                          | A3C:     481.33 | DDPG:     463.92 | PPO:     438.17 | SAC:     497.82 | TD3:     472.45
+
+  Category Score (lower is better):
+    SAC        | Score: 6
+    A3C        | Score: 8
+    TD3        | Score: 13
+    PPO        | Score: 16
+    DDPG       | Score: 17
+
+
+Training Dynamics
+----------------------------------------------------------------------------------------------------
+  episode/length                           | A3C:    1824.66 | DDPG:    1368.41 | PPO:    1542.37 | SAC:    1715.52 | TD3:    1659.48
+  system/total_env_steps                   | A3C:  922551.06 | DDPG:  489220.13 | PPO:  610417.26 | SAC:  708881.44 | TD3:  669772.35
+  train/mean_speed                         | A3C:       0.34 | DDPG:       0.21 | PPO:       0.27 | SAC:       0.31 | TD3:       0.29
+  train/max_speed                          | A3C:       0.52 | DDPG:       0.37 | PPO:       0.43 | SAC:       0.49 | TD3:       0.46
+
+  Category Score (lower is better):
+    A3C        | Score: 5
+    SAC        | Score: 10
+    TD3        | Score: 13
+    PPO        | Score: 16
+    DDPG       | Score: 16
+
+
+Control Quality
+----------------------------------------------------------------------------------------------------
+  train/lateral_error_mean                 | A3C:      -0.01 | DDPG:       0.05 | PPO:      0.03 | SAC:      0.01 | TD3:      0.02
+  train/heading_error_mean                 | A3C:       0.39 | DDPG:       0.52 | PPO:      0.43 | SAC:      0.37 | TD3:      0.40
+  train/steering_smoothness                | A3C:     512.88 | DDPG:     684.14 | PPO:     441.27 | SAC:     298.54 | TD3:     356.41
+  train/throttle_smoothness                | A3C:     191.73 | DDPG:     422.58 | PPO:     276.42 | SAC:     163.77 | TD3:     211.83
+  train/collision_count                    | A3C:     178.36 | DDPG:     364.71 | PPO:     214.26 | SAC:     141.82 | TD3:     169.53
+
+  Category Score (lower is better):
+    SAC        | Score: 5
+    A3C        | Score: 11
+    TD3        | Score: 12
+    PPO        | Score: 16
+    DDPG       | Score: 31
+
+
+Policy Statistics
+----------------------------------------------------------------------------------------------------
+  policy/gas_mean                          | A3C:       0.74 | DDPG:       0.42 | PPO:      0.58 | SAC:      0.61 | TD3:      0.57
+  policy/gas_std                           | A3C:       0.18 | DDPG:       0.48 | PPO:      0.33 | SAC:      0.29 | TD3:      0.31
+  policy/steering_mean                     | A3C:      -0.02 | DDPG:      -0.11 | PPO:     -0.06 | SAC:     -0.03 | TD3:     -0.04
+  policy/steering_std                      | A3C:       0.54 | DDPG:       0.72 | PPO:      0.49 | SAC:      0.43 | TD3:      0.45
+  policy/gas_abs_mean                      | A3C:       0.79 | DDPG:       0.68 | PPO:      0.63 | SAC:      0.59 | TD3:      0.61
+  policy/steering_abs_mean                 | A3C:       0.58 | DDPG:       0.77 | PPO:      0.55 | SAC:      0.49 | TD3:      0.51
+
+  Category Score (lower is better):
+    SAC        | Score: 10
+    TD3        | Score: 15
+    PPO        | Score: 17
+    A3C        | Score: 18
+    DDPG       | Score: 30
+
+
+Track Performance
+----------------------------------------------------------------------------------------------------
+  eval/best_lap_time                       | A3C:   28742.18 | DDPG:   31155.73 | PPO:   29682.41 | SAC:   28193.66 | TD3:   28974.55
+  eval/mean_lap_time                       | A3C:   30111.47 | DDPG:   32998.14 | PPO:   30874.29 | SAC:   29442.80 | TD3:   29951.17
+  eval/median_lap_time                     | A3C:   29883.22 | DDPG:   32647.55 | PPO:   30611.77 | SAC:   29207.41 | TD3:   29714.04
+  eval/completion_rate                     | A3C:       0.74 | DDPG:       0.46 | PPO:      0.63 | SAC:      0.79 | TD3:      0.71
+  eval/checkpoints_reached_mean            | A3C:       0.88 | DDPG:       0.61 | PPO:      0.79 | SAC:      0.91 | TD3:      0.84
+  eval/track_progress_mean                 | A3C:       0.87 | DDPG:       0.59 | PPO:      0.77 | SAC:      0.90 | TD3:      0.83
+
+  Category Score (lower is better):
+    SAC        | Score: 6
+    A3C        | Score: 13
+    TD3        | Score: 16
+    PPO        | Score: 19
+    DDPG       | Score: 36
+
+
+Value Estimation
+----------------------------------------------------------------------------------------------------
+  train/value_mean                         | A3C:      11.26 | DDPG:        N/A | PPO:     14.81 | SAC:       N/A | TD3:       N/A
+  train/value_std                          | A3C:       5.12 | DDPG:        N/A | PPO:      6.37 | SAC:       N/A | TD3:       N/A
+
+  Category Score (lower is better):
+    A3C        | Score: 3
+    PPO        | Score: 3
+    DDPG       | Score: N/A
+    SAC        | Score: N/A
+    TD3        | Score: N/A
+
+
+Overall Score Summary
+====================================================================================================
+  SAC        | Total Score: 37
+  A3C        | Total Score: 58
+  TD3        | Total Score: 69
+  PPO        | Total Score: 87
+  DDPG       | Total Score: 130

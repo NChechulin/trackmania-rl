@@ -6,6 +6,9 @@ from clients.feature import FeatureExtractionClient
 from clients.record import RecordClient
 from clients.ddpg import DDPGClient
 from clients.ppo import PPOClient
+from clients.sac import SACClient
+from clients.td3 import TD3Client
+from clients.a3c import A3CClient
 from clients.manual_drive import ManualDrive
 from clients.road import RoadClient
 
@@ -31,21 +34,50 @@ def main():
     #     simulation_speed=3,
     #     deterministic=False,
     #     weights_path=Path(
-    #         r"C:\Users\chech\Documents\thesis\code\training-data\ddpg_weights_final.pt"
+    #         r"C:\Users\chech\Documents\thesis\code\training-data\ddpg_weights.pt"
     #     ),
     #     tb_log_dir=Path(r"C:\Users\chech\Documents\thesis\code\runs\tb_logs_ddpg"),
     # )
-    ppo = PPOClient(
+    # ppo = PPOClient(
+    #     centerline_path=centerline_path,
+    #     track_path=track_path,
+    #     simulation_speed=3,
+    #     deterministic=False,
+    #     weights_path=Path(
+    #         r"C:\Users\chech\Documents\thesis\code\training-data\ppo_weights.pt"
+    #     ),
+    #     tb_log_dir=Path(r"C:\Users\chech\Documents\thesis\code\runs\tb_logs_ppo"),
+    # )
+    # sac = SACClient(
+    #     centerline_path=centerline_path,
+    #     track_path=track_path,
+    #     simulation_speed=3,
+    #     deterministic=False,
+    #     weights_path=Path(
+    #         r"C:\Users\chech\Documents\thesis\code\training-data\sac_weights.pt"
+    #     ),
+    #     tb_log_dir=Path(r"C:\Users\chech\Documents\thesis\code\runs\tb_logs_sac"),
+    # )
+    a3c = A3CClient(
         centerline_path=centerline_path,
         track_path=track_path,
         simulation_speed=3,
         deterministic=False,
         weights_path=Path(
-            r"C:\Users\chech\Documents\thesis\code\training-data\ppo_weights_final.pt"
+            r"C:\Users\chech\Documents\thesis\code\training-data\a3c_weights.pt"
         ),
-        tb_log_dir=Path(r"C:\Users\chech\Documents\thesis\code\runs\tb_logs_ppo"),
+        tb_log_dir=Path(r"C:\Users\chech\Documents\thesis\code\runs\tb_logs_a3c"),
     )
-    # ppo = PPOClient(...)
+    # td3 = TD3Client(
+    #     centerline_path=centerline_path,
+    #     track_path=track_path,
+    #     simulation_speed=3,
+    #     deterministic=False,
+    #     weights_path=Path(
+    #         r"C:\Users\chech\Documents\thesis\code\training-data\td3_weights.pt"
+    #     ),
+    #     tb_log_dir=Path(r"C:\Users\chech\Documents\thesis\code\runs\tb_logs_td3"),
+    # )
     # road = RoadClient(simulation_speed=1.0)
     # feat = FeatureExtractionClient(centerline_path=centerline_path, track_path=track_path, simulation_speed=1)
 
@@ -64,7 +96,7 @@ def main():
     # )
 
     run_client(
-        ppo,
+        a3c,
         server_name,
     )
 

@@ -14,6 +14,10 @@ from clients.reward import TrackRewardCalculator
 from feature import FeatureVector
 from state import InputState
 
+# Note: metric collection/publishing is implemented centrally in BaseAgentClient.
+# DDPG uses the base agent's per-step and episode hooks to publish
+# `train/` and `eval/` metrics; no extra metric-specific code is required here.
+
 _VECTOR_FIELDS = {
     "velocity_local",
     "position_delta_local",
@@ -401,7 +405,7 @@ class DDPGClient(BaseAgentClient):
             return
         if time < 0 or self.last_feat is None:
             iface.set_input_state(
-                accelerate=True,
+                gas=-65536,
                 sim_clear_buffer=True,
             )
             return
@@ -409,6 +413,11 @@ class DDPGClient(BaseAgentClient):
         state = iface.get_simulation_state()
         current_feat = self.last_feat
         current_obs = self._feature_to_obs(current_feat)
+
+        # Check for progress stall using base class helper
+        current_progress = float(current_feat.track_progress)
+        is_stalled = self._check_for_progress_stall(current_progress, state.race_time)
+
         is_finished = bool(self.finished and state.race_time == self.finish_time)
         is_timed_out = bool(
             state.race_time >= self.max_episode_time_ms and not is_finished
@@ -416,12 +425,23 @@ class DDPGClient(BaseAgentClient):
 
         # process pending transition (reward calc and storage)
         self._process_pending_transition(
-            state, current_feat, current_obs, is_finished, is_timed_out
+            state,
+            current_feat,
+            current_obs,
+            is_finished or is_stalled,
+            is_timed_out or is_stalled,
         )
 
-        if is_finished or is_timed_out:
+        # Apply penalty for early stop due to stall
+        if is_stalled:
+            self._apply_early_stop_penalty()
+
+        if is_finished or is_timed_out or is_stalled:
             self._handle_episode_end(
-                state, finished=is_finished, timed_out=is_timed_out
+                state,
+                finished=is_finished,
+                timed_out=(is_timed_out or is_stalled),
+                stalled=is_stalled,
             )
             self.on_registered(iface)
             return

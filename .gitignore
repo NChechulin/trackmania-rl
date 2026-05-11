@@ -1,6 +1,8 @@
 # Created by https://www.toptal.com/developers/gitignore/api/python,windows,latex
 # Edit at https://www.toptal.com/developers/gitignore?templates=python,windows,latex
 
+*.blog
+
 ### LaTeX ###
 ## Core latex/pdflatex auxiliary files:
 *.aux
