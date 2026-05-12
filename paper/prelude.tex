@@ -35,6 +35,13 @@ maxbibnames=99
 \usepackage{tablefootnote}
 \usepackage{microtype}
 
+\usepackage[
+  left = \flqq{},% 
+  right = \frqq{},% 
+  leftsub = \flq{},% 
+  rightsub = \frq{} %
+]{dirtytalk}
+
 \usepackage{chngcntr} % нумерация графиков и таблиц по секциям
 \counterwithin{table}{section}
 \counterwithin{figure}{section}
@@ -70,6 +77,14 @@ maxbibnames=99
 % shutup
 \newcommand{\todo}[1]{#1}
 \newcommand{\fixme}[1]{#1}
+
+\DeclareCiteCommand{\myciteauthor}
+  {}
+  {\printnames{author}}
+  {\multicitedelim}
+  {}
+
+
 
 % dev
 % \newcommand{\todo}[1]{\textcolor{orange!80!black}{\textbf{TODO:} #1}}
